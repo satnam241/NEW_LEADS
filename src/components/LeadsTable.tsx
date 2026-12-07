@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { format } from 'date-fns'
+import { format, isToday } from 'date-fns'
 import { Edit2, Trash2, CalendarClock, Phone, Mail, MessageCircle } from 'lucide-react'
 import type { Lead, LeadStatus } from '@/types'
 import { SourceBadge, Avatar } from './Shared'
@@ -207,7 +207,7 @@ function LeadsTable({ leads, isLoading, onEdit, onDelete, onFollowUp, onStatusCh
             <th className="thead-cell hidden md:table-cell">Contact</th>
             <th className="thead-cell">Source</th>
             <th className="thead-cell">Status</th>
-            <th className="thead-cell hidden lg:table-cell">Follow-up</th>
+            <th className="thead-cell">Follow-up</th>
             <th className="thead-cell hidden lg:table-cell">Added</th>
             <th className="thead-cell" style={{ width: 110, textAlign: 'right', paddingRight: 20 }}>Actions</th>
           </tr>
@@ -219,12 +219,20 @@ function LeadsTable({ leads, isLoading, onEdit, onDelete, onFollowUp, onStatusCh
             : leads.map(lead => {
                 const displayName = (lead.fullName ?? lead.name ?? '').trim() || 'Unknown'
                 const rowKey      = lead._id ?? lead.id
-                const followDate  = lead.followup_date ?? lead.followUp?.date
-                  ? new Date(lead.followup_date ?? lead.followUp!.date!)
-                  : null
-                const isOverdue   = followDate && followDate < new Date() && !lead.followup_done
-                const note        = lead.followup_note ?? lead.followUp?.message
-                const isRecurring = lead.followUp?.recurrence && lead.followUp.recurrence !== 'once'
+                const rawFollowDate = lead.followup_date ?? lead.followUp?.date
+                const parsedFollow  = rawFollowDate ? new Date(rawFollowDate) : null
+                const followDate    = parsedFollow && !isNaN(parsedFollow.getTime()) ? parsedFollow : null
+                const isDone        = Boolean(lead.followup_done || lead.followUp?.overdueStatus === 'resolved')
+                const isOverdue     = Boolean(followDate && followDate < new Date() && !isDone)
+                const isDueToday    = Boolean(followDate && isToday(followDate) && !isDone && !isOverdue)
+                const note          = lead.followup_note ?? lead.followUp?.message
+                const recurrence    = lead.followUp?.recurrence
+                const isRecurring   = Boolean(recurrence && recurrence !== 'once')
+                const recLabel      =
+                  recurrence === 'tomorrow' ? 'Tomorrow'
+                  : recurrence === '3days' ? '3 Days'
+                  : recurrence === 'weekly' ? 'Weekly'
+                  : recurrence
 
                 return (
                   <React.Fragment key={rowKey}>
@@ -325,33 +333,109 @@ function LeadsTable({ leads, isLoading, onEdit, onDelete, onFollowUp, onStatusCh
                         </div>
                       </td>
 
-                      {/* Follow-up date */}
-                      <td className="tbody-cell hidden lg:table-cell">
+                      {/* Follow-up date & status */}
+                      <td
+                        className="tbody-cell"
+                        onClick={e => {
+                          if (onFollowUp) {
+                            e.stopPropagation()
+                            onFollowUp(lead)
+                          }
+                        }}
+                        style={{ cursor: onFollowUp ? 'pointer' : undefined, minWidth: 165 }}
+                      >
                         {followDate ? (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <CalendarClock size={12} style={{ color: isOverdue ? '#f87171' : '#94a3b8', flexShrink: 0 }} />
-                            <span style={{ fontSize: 12, fontWeight: 600, color: isOverdue ? '#f87171' : '#cbd5e1' }}>
-                              {format(followDate, 'MMM d, h:mm a')}
-                            </span>
-                            {isRecurring && (
-                              <span style={{ fontSize: 9.5, color: '#c084fc', background: 'rgba(167,139,250,.15)', padding: '1px 5px', borderRadius: 99, fontWeight: 700 }}>
-                                🔄
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <CalendarClock
+                                size={12}
+                                style={{
+                                  color: isDone ? '#4ade80' : isOverdue ? '#f87171' : isDueToday ? '#fbbf24' : '#77a8ff',
+                                  flexShrink: 0,
+                                }}
+                              />
+                              <span
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  color: isDone ? '#86efac' : isOverdue ? '#fca5a5' : isDueToday ? '#fde68a' : '#e2e8f0',
+                                }}
+                              >
+                                {format(followDate, 'MMM d, h:mm a')}
                               </span>
-                            )}
-                            {isOverdue && (
-                              <span style={{ fontSize: 9.5, color: '#f87171', background: 'rgba(239,68,68,.15)', padding: '1px 5px', borderRadius: 99, fontWeight: 700 }}>
-                                Overdue
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                              <span
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 700,
+                                  padding: '1px 7px',
+                                  borderRadius: 99,
+                                  background: isDone
+                                    ? 'rgba(34,197,94,.16)'
+                                    : isOverdue
+                                    ? 'rgba(239,68,68,.16)'
+                                    : isDueToday
+                                    ? 'rgba(245,158,11,.18)'
+                                    : 'rgba(76,110,245,.18)',
+                                  color: isDone
+                                    ? '#4ade80'
+                                    : isOverdue
+                                    ? '#f87171'
+                                    : isDueToday
+                                    ? '#fbbf24'
+                                    : '#93c5fd',
+                                }}
+                              >
+                                {isDone ? '✓ Done' : isOverdue ? 'Overdue' : isDueToday ? 'Due Today' : 'Scheduled'}
                               </span>
-                            )}
+                              {isRecurring && (
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    color: '#c084fc',
+                                    background: 'rgba(167,139,250,.15)',
+                                    padding: '1px 6px',
+                                    borderRadius: 99,
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  🔄 {recLabel}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         ) : (
-                          <span style={{ fontSize: 12, color: '#64748b' }}>—</span>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              color: onFollowUp ? '#94a3b8' : '#64748b',
+                              background: onFollowUp ? 'rgba(255,255,255,0.04)' : 'transparent',
+                              border: onFollowUp ? '1px dashed rgba(255,255,255,0.12)' : 'none',
+                              padding: onFollowUp ? '3px 8px' : '0',
+                              borderRadius: 99,
+                              display: 'inline-block',
+                            }}
+                          >
+                            {onFollowUp ? '+ Schedule' : '—'}
+                          </span>
                         )}
                       </td>
 
                       {/* Added */}
-                      <td className="tbody-cell hidden lg:table-cell" style={{ fontSize: 12, color: '#94a3b8' }}>
-                        {lead.created_at ? format(new Date(lead.created_at), 'MMM d, yyyy') : '—'}
+                      <td
+                        className="tbody-cell hidden lg:table-cell"
+                        style={{ fontSize: 12, color: '#94a3b8' }}
+                        title={lead.created_at ? format(new Date(lead.created_at), 'MMM d, yyyy h:mm a') : undefined}
+                      >
+                        {lead.created_at ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                            <span>{format(new Date(lead.created_at), 'MMM d, yyyy')}</span>
+                            <span style={{ fontSize: 10.5, color: '#64748b' }}>
+                              {format(new Date(lead.created_at), 'h:mm a')}
+                            </span>
+                          </div>
+                        ) : '—'}
                       </td>
 
                       {/* Actions */}

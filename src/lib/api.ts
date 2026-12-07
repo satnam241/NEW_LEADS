@@ -24,6 +24,39 @@ import type {
 export const API_BASE = (import.meta.env.VITE_API_URL1 || '').replace(/\/+$/, '')
 
 // ─── Auth Helpers ─────────────────────────────────────────────────────────────
+export const SESSION_DURATION_MS = 24 * 60 * 60 * 1000 // 24 Hours
+
+export function logout() {
+  const token = localStorage.getItem('token')
+  if (token) {
+    fetch(`${API_BASE}/saas/logout`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    }).catch(() => {})
+  }
+  localStorage.removeItem('token')
+  localStorage.removeItem('refreshToken')
+  localStorage.removeItem('user')
+  localStorage.removeItem('tenant')
+  localStorage.removeItem('adminName')
+  localStorage.removeItem('login_time')
+  localStorage.removeItem('google_connected')
+  window.location.href = '/login'
+}
+
+export function isSessionExpired(): boolean {
+  const token = localStorage.getItem('token')
+  if (!token) return true
+  const loginTimeStr = localStorage.getItem('login_time')
+  if (!loginTimeStr) return true
+  const loginTime = parseInt(loginTimeStr, 10)
+  if (isNaN(loginTime)) return true
+  return Date.now() - loginTime > SESSION_DURATION_MS
+}
+
 function getToken(): string {
   return localStorage.getItem('token') ?? ''
 }
@@ -37,7 +70,7 @@ function authHeaders(): Record<string, string> {
 
 async function handleResponse<T>(res: Response): Promise<T> {
   if (res.status === 401) {
-    localStorage.removeItem('token')
+    logout()
     window.location.href = '/login'
     throw new Error('Unauthorized – redirecting to login')
   }
@@ -99,8 +132,8 @@ export function mapLead(raw: any): Lead {
 
   const followup_done =
     followUpRaw != null &&
-    followUpRaw.active !== undefined &&
-    followUpRaw.active === false
+    (followUpRaw.overdueStatus === 'resolved' ||
+      (followUpRaw.active !== undefined && followUpRaw.active === false))
 
   return {
     id:       raw._id ?? raw.id ?? '',
@@ -133,7 +166,9 @@ export function mapLead(raw: any): Lead {
           recurrence:    followUpRaw.recurrence    ?? null,
           message:       followUpRaw.message       ?? null,
           whatsappOptIn: followUpRaw.whatsappOptIn ?? false,
-          active:        followUpRaw.active        ?? true,
+          active:        followUpRaw.active ?? Boolean(followUpRaw.date),
+          overdueStatus: followUpRaw.overdueStatus ?? 'pending',
+          resolvedAt:    followUpRaw.resolvedAt ?? null,
         }
       : undefined,
 
@@ -156,6 +191,7 @@ export async function adminLogin(creds: AuthCredentials): Promise<AuthResponse> 
   const data = await handleResponse<any>(res)
   localStorage.setItem('token', data.token)
   localStorage.setItem('adminName', data.admin?.name ?? '')   // 🆕
+  localStorage.setItem('login_time', Date.now().toString())
   return data
 }
 
@@ -332,7 +368,7 @@ export async function fetchStats(): Promise<LeadStats> {
 
     const res = await fetch(`${API_BASE}/admin/leads?page=1&limit=10`, { headers })
     if (res.status === 401) {
-      localStorage.removeItem('token')
+      logout()
       window.location.href = '/login'
       throw new Error('Unauthorized')
     }
@@ -734,13 +770,14 @@ export async function fetchLeads(
   if (filters.dateFrom?.trim()) params.set('dateFrom', filters.dateFrom.trim())
   if (filters.dateTo?.trim())   params.set('dateTo',   filters.dateTo.trim())
   if (filters.interest?.trim()) params.set('interest', filters.interest.trim().toLowerCase())
+  if (filters.followup?.trim()) params.set('followupFilter', filters.followup.trim().toLowerCase())
 
   const res = await fetch(`${API_BASE}/admin/leads?${params.toString()}`, {
     headers: authHeaders(),
   })
 
   if (res.status === 401) {
-    localStorage.removeItem('token')
+    logout()
     window.location.href = '/login'
     throw new Error('Unauthorized')
   }
@@ -1407,3 +1444,389 @@ export async function triggerSharesampattiSync(): Promise<{ success: boolean; sy
 
 
 
+
+// ─── SaaS Multi-Tenancy API Functions ────────────────────────────────────────
+
+import type {
+  Plan,
+  Tenant,
+  TenantNotificationEmails,
+  SubscriptionTransaction,
+  UserSession,
+  PlatformUser,
+} from '@/types'
+
+// 1. Public Plans (Landing Page)
+export async function fetchPublicPlans(): Promise<Plan[]> {
+  const res = await fetch(`${API_BASE}/plans/public`)
+  const data = await handleResponse<{ success: boolean; plans: Plan[] }>(res)
+  return data.plans
+}
+
+// 2. SaaS User Signup
+export interface SaasSignupPayload {
+  name: string;
+  email: string;
+  phone: string;
+  password: string;
+  companyName?: string;
+  planId: string;
+  billingCycle?: 'monthly' | 'yearly';
+}
+
+export interface SaasSignupResponse {
+  success: boolean;
+  message: string;
+  order: {
+    orderId: string;
+    transactionId: string;
+    amount: number;
+    currency: string;
+    planName: string;
+    billingCycle: string;
+    tenantId: string;
+    user: {
+      id: string;
+      name: string;
+      email: string;
+      phone: string;
+    };
+  };
+}
+
+export async function saasSignup(payload: SaasSignupPayload): Promise<SaasSignupResponse> {
+  const res = await fetch(`${API_BASE}/saas/signup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  return handleResponse<SaasSignupResponse>(res)
+}
+
+// 3. SaaS Payment Verification & Activation
+export interface SaasVerifyPaymentPayload {
+  orderId: string;
+  paymentId?: string;
+  tenantId?: string;
+}
+
+export interface SaasVerifyPaymentResponse {
+  success: boolean;
+  message: string;
+  token: string;
+  user: UserSession;
+  tenant: Tenant;
+}
+
+export async function saasVerifyPayment(payload: SaasVerifyPaymentPayload): Promise<SaasVerifyPaymentResponse> {
+  const res = await fetch(`${API_BASE}/saas/verify-payment`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  const data = await handleResponse<SaasVerifyPaymentResponse>(res)
+  if (data.token) {
+    localStorage.setItem('token', data.token)
+    localStorage.setItem('login_time', Date.now().toString())
+    localStorage.setItem('user', JSON.stringify(data.user))
+    if (data.tenant) {
+      localStorage.setItem('tenant', JSON.stringify(data.tenant))
+    }
+  }
+  return data
+}
+
+// 4. SaaS Login
+export async function saasLogin(credentials: { email: string; password: string }): Promise<{
+  success: boolean;
+  token: string;
+  accessToken?: string;
+  refreshToken?: string;
+  user: UserSession;
+  tenant: Tenant | null;
+}> {
+  const res = await fetch(`${API_BASE}/saas/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(credentials),
+  })
+  const data = await handleResponse<{
+    success: boolean;
+    token: string;
+    accessToken?: string;
+    refreshToken?: string;
+    user: UserSession;
+    tenant: Tenant | null;
+  }>(res)
+  if (data.token) {
+    localStorage.setItem('token', data.token)
+    localStorage.setItem('login_time', Date.now().toString())
+    localStorage.setItem('user', JSON.stringify(data.user))
+    if (data.refreshToken) {
+      localStorage.setItem('refreshToken', data.refreshToken)
+    }
+    if (data.tenant) {
+      localStorage.setItem('tenant', JSON.stringify(data.tenant))
+    }
+  }
+  return data
+}
+
+// 4b. Refresh Expired Access Token
+export async function refreshAccessToken(): Promise<string | null> {
+  const refreshToken = localStorage.getItem('refreshToken')
+  if (!refreshToken) return null
+
+  try {
+    const res = await fetch(`${API_BASE}/saas/refresh-token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    })
+    const data = await res.json()
+    if (data.success && data.token) {
+      localStorage.setItem('token', data.token)
+      localStorage.setItem('login_time', Date.now().toString())
+      if (data.refreshToken) {
+        localStorage.setItem('refreshToken', data.refreshToken)
+      }
+      return data.token
+    }
+  } catch (err) {
+    console.error('Failed to refresh access token:', err)
+  }
+  return null
+}
+
+// 5. Current User / Tenant Session
+export async function fetchMe(): Promise<{ success: boolean; user: UserSession; tenant: Tenant | null }> {
+  const res = await fetch(`${API_BASE}/saas/me`, {
+    headers: authHeaders(),
+  })
+  return handleResponse<{ success: boolean; user: UserSession; tenant: Tenant | null }>(res)
+}
+
+// 6. Tenant Self-Service Settings
+export async function fetchTenantSettings(): Promise<{ success: boolean; settings: any }> {
+  const res = await fetch(`${API_BASE}/tenant/settings`, {
+    headers: authHeaders(),
+  })
+  return handleResponse<{ success: boolean; settings: any }>(res)
+}
+
+export async function updateTenantNotificationEmails(
+  emails: TenantNotificationEmails
+): Promise<{ success: boolean; message: string; notificationEmails: TenantNotificationEmails }> {
+  const res = await fetch(`${API_BASE}/tenant/notification-emails`, {
+    method: 'PUT',
+    headers: authHeaders(),
+    body: JSON.stringify(emails),
+  })
+  return handleResponse<{ success: boolean; message: string; notificationEmails: TenantNotificationEmails }>(res)
+}
+
+export async function updateTenantFacebookConfig(
+  config: { pageAccessToken?: string; pageId?: string; appSecret?: string; formIds?: string[] }
+): Promise<{ success: boolean; message: string; facebookConfig: any }> {
+  const res = await fetch(`${API_BASE}/tenant/facebook-config`, {
+    method: 'PUT',
+    headers: authHeaders(),
+    body: JSON.stringify(config),
+  })
+  return handleResponse<{ success: boolean; message: string; facebookConfig: any }>(res)
+}
+
+export async function fetchGoogleCalendarAuthUrl(): Promise<{ success: boolean; url: string }> {
+  const res = await fetch(`${API_BASE}/tenant/google/auth-url`, {
+    headers: authHeaders(),
+  })
+  return handleResponse<{ success: boolean; url: string }>(res)
+}
+
+export async function disconnectTenantGoogleCalendar(): Promise<{ success: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/tenant/google/disconnect`, {
+    method: 'POST',
+    headers: authHeaders(),
+  })
+  return handleResponse<{ success: boolean; message: string }>(res)
+}
+
+// 7. Super Admin Management APIs
+export async function fetchSuperAdminOverview(): Promise<{ success: boolean; stats: any; recentTransactions: any[] }> {
+  const res = await fetch(`${API_BASE}/super-admin/overview`, {
+    headers: authHeaders(),
+  })
+  return handleResponse<{ success: boolean; stats: any; recentTransactions: any[] }>(res)
+}
+
+export async function fetchSuperAdminTenants(params?: { search?: string; status?: string; page?: number }): Promise<{
+  success: boolean;
+  tenants: Tenant[];
+  totalCount: number;
+  page: number;
+  totalPages: number;
+}> {
+  const q = new URLSearchParams()
+  if (params?.search) q.append('search', params.search)
+  if (params?.status) q.append('status', params.status)
+  if (params?.page) q.append('page', String(params.page))
+
+  const res = await fetch(`${API_BASE}/super-admin/tenants?${q.toString()}`, {
+    headers: authHeaders(),
+  })
+  return handleResponse<{
+    success: boolean;
+    tenants: Tenant[];
+    totalCount: number;
+    page: number;
+    totalPages: number;
+  }>(res)
+}
+
+export async function extendTenantSubscription(
+  tenantId: string,
+  days: number,
+  planId?: string
+): Promise<{ success: boolean; message: string; subscription: any }> {
+  const res = await fetch(`${API_BASE}/super-admin/tenants/${tenantId}/extend`, {
+    method: 'PATCH',
+    headers: authHeaders(),
+    body: JSON.stringify({ days, planId }),
+  })
+  return handleResponse<{ success: boolean; message: string; subscription: any }>(res)
+}
+
+export async function toggleTenantStatus(
+  tenantId: string,
+  status: 'active' | 'suspended'
+): Promise<{ success: boolean; message: string; tenant: Tenant }> {
+  const res = await fetch(`${API_BASE}/super-admin/tenants/${tenantId}/status`, {
+    method: 'PATCH',
+    headers: authHeaders(),
+    body: JSON.stringify({ status }),
+  })
+  return handleResponse<{ success: boolean; message: string; tenant: Tenant }>(res)
+}
+
+export async function fetchSuperAdminTransactions(params?: { page?: number; status?: string }): Promise<{
+  success: boolean;
+  transactions: SubscriptionTransaction[];
+  totalCount: number;
+  page: number;
+  totalPages: number;
+}> {
+  const q = new URLSearchParams()
+  if (params?.page) q.append('page', String(params.page))
+  if (params?.status) q.append('status', params.status)
+
+  const res = await fetch(`${API_BASE}/super-admin/transactions?${q.toString()}`, {
+    headers: authHeaders(),
+  })
+  return handleResponse<{
+    success: boolean;
+    transactions: SubscriptionTransaction[];
+    totalCount: number;
+    page: number;
+    totalPages: number;
+  }>(res)
+}
+
+// 8. Super Admin Plan Builder APIs
+export async function fetchAdminPlans(): Promise<Plan[]> {
+  const res = await fetch(`${API_BASE}/plans`, {
+    headers: authHeaders(),
+  })
+  const data = await handleResponse<{ success: boolean; plans: Plan[] }>(res)
+  return data.plans
+}
+
+export async function createAdminPlan(plan: Partial<Plan>): Promise<{ success: boolean; message: string; plan: Plan }> {
+  const res = await fetch(`${API_BASE}/plans`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify(plan),
+  })
+  return handleResponse<{ success: boolean; message: string; plan: Plan }>(res)
+}
+
+export async function updateAdminPlan(
+  id: string,
+  plan: Partial<Plan>
+): Promise<{ success: boolean; message: string; plan: Plan }> {
+  const res = await fetch(`${API_BASE}/plans/${id}`, {
+    method: 'PUT',
+    headers: authHeaders(),
+    body: JSON.stringify(plan),
+  })
+  return handleResponse<{ success: boolean; message: string; plan: Plan }>(res)
+}
+
+export async function toggleAdminPlanStatus(id: string): Promise<{ success: boolean; message: string; plan: Plan }> {
+  const res = await fetch(`${API_BASE}/plans/${id}/toggle`, {
+    method: 'PATCH',
+    headers: authHeaders(),
+  })
+  return handleResponse<{ success: boolean; message: string; plan: Plan }>(res)
+}
+
+export async function deleteAdminPlan(id: string): Promise<{ success: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/plans/${id}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  })
+  return handleResponse<{ success: boolean; message: string }>(res)
+}
+
+// 9. Super Admin Users & Tenant Team Members APIs
+export async function fetchSuperAdminUsers(params?: {
+  search?: string;
+  role?: string;
+  status?: string;
+  page?: number;
+}): Promise<{
+  success: boolean;
+  users: PlatformUser[];
+  totalCount: number;
+  page: number;
+  totalPages: number;
+}> {
+  const q = new URLSearchParams()
+  if (params?.search) q.append('search', params.search)
+  if (params?.role) q.append('role', params.role)
+  if (params?.status) q.append('status', params.status)
+  if (params?.page) q.append('page', String(params.page))
+
+  const res = await fetch(`${API_BASE}/super-admin/users?${q.toString()}`, {
+    headers: authHeaders(),
+  })
+  return handleResponse<{
+    success: boolean;
+    users: PlatformUser[];
+    totalCount: number;
+    page: number;
+    totalPages: number;
+  }>(res)
+}
+
+export async function togglePlatformUserStatus(
+  userId: string,
+  status: 'active' | 'suspended'
+): Promise<{ success: boolean; message: string; user: any }> {
+  const res = await fetch(`${API_BASE}/super-admin/users/${userId}/status`, {
+    method: 'PATCH',
+    headers: authHeaders(),
+    body: JSON.stringify({ status }),
+  })
+  return handleResponse<{ success: boolean; message: string; user: any }>(res)
+}
+
+export async function fetchTenantTeamMembers(): Promise<{
+  success: boolean;
+  members: any[];
+  totalCount: number;
+}> {
+  const res = await fetch(`${API_BASE}/tenant/team`, {
+    headers: authHeaders(),
+  })
+  return handleResponse<{ success: boolean; members: any[]; totalCount: number }>(res)
+}

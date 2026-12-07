@@ -11,12 +11,18 @@ export type MessageType = 'email' | 'whatsapp' | 'both'
 
 // ── Follow-up (nested in Lead — mirrors backend followUp sub-document) ────────
 
+export type FollowUpOverdueStatus = 'pending' | 'acknowledged' | 'rescheduled' | 'resolved'
+
+export type FollowUpFilter = '' | 'active' | 'today' | 'overdue' | 'upcoming' | 'done' | 'none'
+
 export interface FollowUp {
   date: string | null           // ISO string
   recurrence: FollowUpRecurrence | null
   message: string | null
   whatsappOptIn: boolean
   active: boolean
+  overdueStatus?: FollowUpOverdueStatus
+  resolvedAt?: string | null
 }
 
 // ── Main Lead Interface ───────────────────────────────────────────────────────
@@ -88,6 +94,7 @@ export interface LeadFilters {
   status: LeadStatus | ''
   source: LeadSource | ''
   interest?: 'hot' | 'warm' | 'cold' | ''
+  followup?: FollowUpFilter
   dateFrom: string
   dateTo: string
 }
@@ -288,4 +295,141 @@ export interface LearnedQuestion {
   approvedAt?: string
   createdAt?: string
   updatedAt?: string
+}
+
+
+// ── SaaS Multi-Tenancy & Subscription Types ─────────────────────────────────
+export interface PlanLimits {
+  maxLeads: number;
+  maxProjects: number;
+  maxCampaigns: number;
+  aiBotEnabled: boolean;
+  fbIntegrationEnabled: boolean;
+  customGoogleCalendar: boolean;
+}
+
+export interface Plan {
+  _id: string;
+  name: string;
+  slug: string;
+  description: string;
+  priceMonthly: number;
+  priceYearly: number;
+  currency: string;
+  features: string[];
+  limits: PlanLimits;
+  badge?: string | null;
+  isPopular?: boolean;
+  isActive: boolean;
+  sortOrder: number;
+  subscriberCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TenantNotificationEmails {
+  primaryEmail: string;
+  secondaryEmail1?: string | null;
+  secondaryEmail2?: string | null;
+}
+
+export interface TenantFacebookConfig {
+  isConnected: boolean;
+  pageId?: string | null;
+  pageAccessTokenMasked?: string | null;
+  hasAccessToken?: boolean;
+  formIds?: string[];
+  lastSyncAt?: string | null;
+}
+
+export interface TenantGoogleConfig {
+  isConnected: boolean;
+  connectedEmail?: string | null;
+  lastSyncAt?: string | null;
+}
+
+export interface TenantSubscription {
+  planId?: string | Plan | null;
+  planName: string;
+  billingCycle: 'monthly' | 'yearly';
+  startDate: string;
+  expiresAt: string;
+  status: 'active' | 'expired' | 'grace_period' | 'cancelled' | 'pending_payment';
+  autoRenew: boolean;
+  limits: PlanLimits;
+  usage?: {
+    leadsCount: number;
+    projectsCount: number;
+  };
+}
+
+export interface Tenant {
+  _id: string;
+  id?: string;
+  name: string;
+  ownerName: string;
+  email: string;
+  phone: string;
+  status: 'active' | 'suspended' | 'pending_payment' | 'cancelled';
+  isMaster: boolean;
+  subscription: TenantSubscription;
+  notificationEmails: TenantNotificationEmails;
+  facebookConfig?: TenantFacebookConfig;
+  googleConfig?: TenantGoogleConfig;
+  leadCount?: number;
+  userCount?: number;
+  users?: { _id?: string; name: string; email: string; phone?: string; role: string; status: string; createdAt?: string }[];
+  daysRemaining?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PlatformUser {
+  _id: string;
+  id?: string;
+  name: string;
+  email: string;
+  phone?: string | null;
+  role: 'super_admin' | 'tenant_admin' | 'team_member' | 'admin';
+  companyName?: string | null;
+  tenantId?: {
+    _id: string;
+    name: string;
+    status: string;
+    email?: string;
+    phone?: string;
+    subscription?: TenantSubscription;
+  } | string | null;
+  status: 'active' | 'suspended' | 'pending_payment';
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface SubscriptionTransaction {
+  _id: string;
+  tenantId: any;
+  userId: any;
+  planId: any;
+  planName?: string;
+  gateway: string;
+  gatewayOrderId?: string;
+  gatewayPaymentId?: string;
+  amount: number;
+  currency: string;
+  billingCycle: 'monthly' | 'yearly';
+  status: 'pending' | 'success' | 'paid' | 'failed' | 'refunded';
+  invoiceNumber: string;
+  paidAt?: string;
+  createdAt: string;
+}
+
+export interface UserSession {
+  id: string;
+  _id?: string;
+  name: string;
+  email: string;
+  phone?: string | null;
+  role: 'super_admin' | 'tenant_admin' | 'team_member' | 'admin';
+  companyName?: string | null;
+  tenantId?: string | null;
 }

@@ -14,8 +14,9 @@ import {
   useUpdateLead,
   useDeleteLead,
   useScheduleFollowUp,
+  useMarkFollowupDone,
 } from '@/hooks/useLeads'
-import type { Lead, LeadFilters, LeadInsert, LeadStatus, FollowUpRecurrence } from '@/types'
+import type { Lead, LeadFilters, LeadInsert, LeadStatus, FollowUpRecurrence, FollowUpFilter } from '@/types'
 
 const DEFAULT_FILTERS: LeadFilters = {
   search: '',
@@ -24,6 +25,7 @@ const DEFAULT_FILTERS: LeadFilters = {
   dateFrom: '',
   dateTo: '',
   interest: '',
+  followup: '',
 }
 
 function useViewport() {
@@ -52,6 +54,7 @@ export default function LeadsPage() {
     ...DEFAULT_FILTERS,
     status: (searchParams.get('status') as LeadStatus) ?? '',
     interest: (searchParams.get('interest') as 'hot' | 'warm' | 'cold') ?? '',
+    followup: ((searchParams.get('followup') || searchParams.get('followupFilter')) as FollowUpFilter) ?? '',
   }))
   const [page, setPage]                 = useState(1)
   const [modalOpen, setModalOpen]       = useState(false)
@@ -84,6 +87,7 @@ export default function LeadsPage() {
   const updateM   = useUpdateLead()
   const deleteM   = useDeleteLead()
   const scheduleM = useScheduleFollowUp()
+  const markDoneM = useMarkFollowupDone()
 
   const handleFilters = (f: LeadFilters) => {
     setFilters(f)
@@ -129,7 +133,7 @@ export default function LeadsPage() {
         },
       })
       if (payload.done) {
-        await updateM.mutateAsync({ id, updates: { followup_done: true } })
+        await markDoneM.mutateAsync(id)
       }
       setFollowUpLead(null)
     } catch (err) {
@@ -367,7 +371,7 @@ export default function LeadsPage() {
         lead={followUpLead}
         onClose={() => setFollowUpLead(null)}
         onSave={handleFollowUpSave}
-        isSaving={scheduleM.isPending || updateM.isPending}
+        isSaving={scheduleM.isPending || updateM.isPending || markDoneM.isPending}
       />
 
       {/* Confirm Delete Dialog */}

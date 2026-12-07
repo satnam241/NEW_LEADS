@@ -53,10 +53,10 @@ export default function FilterBar({
 
   const hasActive =
     filters.search || filters.status || filters.source ||
-    filters.dateFrom || filters.dateTo || filters.interest
+    filters.dateFrom || filters.dateTo || filters.interest || filters.followup
 
   const clearAll = () =>
-    onChange({ search: '', status: '', source: '', dateFrom: '', dateTo: '', interest: '' })
+    onChange({ search: '', status: '', source: '', dateFrom: '', dateTo: '', interest: '', followup: '' })
 
   const dateLabel =
     filters.dateFrom && filters.dateTo ? `${filters.dateFrom} → ${filters.dateTo}`
@@ -67,7 +67,7 @@ export default function FilterBar({
   // Active filter count (for mobile badge)
   const activeCount = [
     filters.search, filters.status, filters.source,
-    filters.dateFrom || filters.dateTo, filters.interest,
+    filters.dateFrom || filters.dateTo, filters.interest, filters.followup,
   ].filter(Boolean).length
 
   return (
@@ -208,6 +208,27 @@ export default function FilterBar({
             <option value="cold" style={{ color: '#93c5fd' }}>❄️ Cold Leads</option>
           </select>
 
+          {/* Follow-up Filter */}
+          <select
+            style={{
+              ...inputBase,
+              width: isMobile ? '100%' : 'auto',
+              minWidth: isMobile ? undefined : 150,
+              flex: isTablet && !isMobile ? '1 1 140px' : undefined,
+              color: filters.followup === 'overdue' ? '#f87171' : filters.followup === 'today' ? '#fbbf24' : filters.followup === 'done' ? '#4ade80' : '#ffffff',
+            }}
+            value={filters.followup || ''}
+            onChange={set('followup')}
+          >
+            <option value="" style={{ color: '#ffffff' }}>All Follow-ups</option>
+            <option value="active" style={{ color: '#93c5fd' }}>📅 Active Follow-ups</option>
+            <option value="today" style={{ color: '#fbbf24' }}>⏰ Due Today</option>
+            <option value="overdue" style={{ color: '#f87171' }}>🔴 Overdue</option>
+            <option value="upcoming" style={{ color: '#77a8ff' }}>🗓️ Upcoming</option>
+            <option value="done" style={{ color: '#4ade80' }}>✅ Done</option>
+            <option value="none" style={{ color: '#94a3b8' }}>— No Follow-up</option>
+          </select>
+
           {/* Date range */}
           <div style={{
             display: 'flex', alignItems: 'center', gap: 6,
@@ -265,6 +286,19 @@ export default function FilterBar({
           )}
           {filters.source && (
             <Chip label={filters.source} onRemove={() => onChange({ ...filters, source: '' })} />
+          )}
+          {filters.followup && (
+            <Chip
+              label={
+                filters.followup === 'active' ? '📅 Active Follow-ups'
+                : filters.followup === 'today' ? '⏰ Due Today'
+                : filters.followup === 'overdue' ? '🔴 Overdue'
+                : filters.followup === 'upcoming' ? '🗓️ Upcoming'
+                : filters.followup === 'done' ? '✅ Done'
+                : 'No Follow-up'
+              }
+              onRemove={() => onChange({ ...filters, followup: '' })}
+            />
           )}
           {dateLabel && (
             <Chip label={dateLabel} onRemove={() => onChange({ ...filters, dateFrom: '', dateTo: '' })} />
