@@ -89,20 +89,39 @@ function Ring({ value, max, color, label, sublabel, note, size = 115, strokeWidt
 // ─────────────────────────────────────────────────────────────────
 interface BarItem { day: number; count: number }
 
+function getYAxisConfig(maxVal: number) {
+  if (maxVal <= 0) return { max: 4, ticks: [4, 3, 2, 1, 0] }
+  if (maxVal <= 2) return { max: 2, ticks: [2, 1, 0] }
+  if (maxVal <= 4) return { max: 4, ticks: [4, 3, 2, 1, 0] }
+  if (maxVal <= 6) return { max: 6, ticks: [6, 4, 2, 0] }
+  if (maxVal <= 8) return { max: 8, ticks: [8, 6, 4, 2, 0] }
+  if (maxVal <= 10) return { max: 10, ticks: [10, 8, 6, 4, 2, 0] }
+  if (maxVal <= 20) return { max: 20, ticks: [20, 15, 10, 5, 0] }
+  if (maxVal <= 50) return { max: 50, ticks: [50, 40, 30, 20, 10, 0] }
+  if (maxVal <= 100) return { max: 100, ticks: [100, 75, 50, 25, 0] }
+
+  const power = Math.pow(10, Math.floor(Math.log10(maxVal)))
+  const norm = maxVal / power
+  let factor = 10
+  if (norm <= 1) factor = 1
+  else if (norm <= 2) factor = 2
+  else if (norm <= 2.5) factor = 2.5
+  else if (norm <= 5) factor = 5
+  const max = Math.ceil(factor * power)
+  return {
+    max,
+    ticks: [max, Math.round(max * 0.75), Math.round(max * 0.5), Math.round(max * 0.25), 0]
+  }
+}
+
 function MiniBarChart({ data, highlightDay }: { data: BarItem[]; highlightDay: number | null }) {
-  const chartH   = 118
-  const maxCount = Math.max(...data.map(d => d.count), 1)
+  const chartH = 120
+  const peak = Math.max(...data.map(d => d.count), 0)
+  const { max: maxCount, ticks: yLabels } = useMemo(() => getYAxisConfig(peak), [peak])
 
-  const yLabels = [
-    maxCount,
-    Math.round(maxCount * 0.75),
-    Math.round(maxCount * 0.5),
-    Math.round(maxCount * 0.25),
-    0,
-  ]
-
-  const barBoxW   = 21
+  const barBoxW = 22
   const scrollRef = useRef<HTMLDivElement>(null)
+  const [hovered, setHovered] = useState<{ day: number; count: number } | null>(null)
 
   useEffect(() => {
     if (highlightDay == null || !scrollRef.current) return
@@ -111,41 +130,169 @@ function MiniBarChart({ data, highlightDay }: { data: BarItem[]; highlightDay: n
   }, [highlightDay, data.length])
 
   return (
-    <div style={{ position: 'relative', height: chartH + 18, paddingLeft: 26 }}>
+    <div style={{ position: 'relative', height: chartH + 26, paddingLeft: 28 }}>
       {/* Y-axis labels + grid lines */}
-      {yLabels.map((v, i) => (
-        <div key={i} style={{ position: 'absolute', left: 0, right: 0, top: `${((maxCount - v) / maxCount) * chartH}px`, display: 'flex', alignItems: 'center', gap: 4, pointerEvents: 'none' }}>
-          <span style={{ fontSize: 9, color: '#4b5563', width: 22, textAlign: 'right', flexShrink: 0 }}>{v}</span>
-          <div style={{ flex: 1, borderTop: '1px solid rgba(255,255,255,0.05)' }}/>
-        </div>
-      ))}
+      {yLabels.map((v, i) => {
+        const topPx = Math.round(((maxCount - v) / maxCount) * chartH)
+        return (
+          <div
+            key={i}
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              top: `${topPx}px`,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              pointerEvents: 'none',
+              zIndex: 0,
+            }}
+          >
+            <span
+              style={{
+                fontSize: 9,
+                color: v === 0 ? '#9ca3af' : '#6b7280',
+                width: 22,
+                textAlign: 'right',
+                flexShrink: 0,
+                fontWeight: 500,
+                lineHeight: 1,
+                transform: 'translateY(-50%)',
+              }}
+            >
+              {v}
+            </span>
+            <div
+              style={{
+                flex: 1,
+                borderTop: v === 0 ? '1px solid rgba(255,255,255,0.22)' : '1px solid rgba(255,255,255,0.06)',
+              }}
+            />
+          </div>
+        )
+      })}
 
-      {/* Scrollable bars */}
+      {/* Scrollable bars + day labels */}
       <div
         ref={scrollRef}
-        style={{ position: 'absolute', left: 26, right: 0, top: 0, bottom: 0, overflowX: 'auto', overflowY: 'hidden', WebkitOverflowScrolling: 'touch' }}
+        style={{
+          position: 'absolute',
+          left: 28,
+          right: 0,
+          top: 0,
+          bottom: 0,
+          overflowX: 'auto',
+          overflowY: 'hidden',
+          WebkitOverflowScrolling: 'touch',
+          zIndex: 1,
+        }}
       >
-        <div style={{ display: 'flex', gap: 5, alignItems: 'flex-end', height: chartH, paddingTop: 8, width: data.length * barBoxW, minWidth: '100%' }}>
+        <div
+          style={{
+            display: 'flex',
+            gap: 4,
+            width: data.length * barBoxW,
+            minWidth: '100%',
+            height: chartH + 24,
+          }}
+        >
           {data.map(({ day, count }) => {
             const isToday = day === highlightDay
             const isHigh  = count > maxCount * 0.55
+            const barHeight = count > 0 ? Math.max(3, Math.round((count / maxCount) * chartH)) : 0
+
             return (
               <div
-                key={day} data-day={day}
-                title={`Day ${day}: ${count} leads`}
-                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, width: 16, flexShrink: 0, height: '100%', justifyContent: 'flex-end' }}
+                key={day}
+                data-day={day}
+                onMouseEnter={() => setHovered({ day, count })}
+                onMouseLeave={() => setHovered(null)}
+                title={`Day ${day}: ${count} ${count === 1 ? 'lead' : 'leads'}`}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  width: barBoxW,
+                  flexShrink: 0,
+                  cursor: 'pointer',
+                }}
               >
-                <div style={{
-                  width: '100%', maxWidth: 16,
-                  height: `${(count / maxCount) * (chartH - 10)}px`,
-                  background: isToday ? '#4c6ef5' : isHigh ? '#A8CCFF' : '#ececec',
-                  boxShadow:  isToday ? '0 0 0 1.5px #4c6ef5' : 'none',
-                  borderRadius: '3px 3px 0 0', minHeight: 3,
-                  transition: 'height 0.3s ease',
-                }}/>
-                <span style={{ fontSize: 8.5, color: isToday ? '#A8CCFF' : '#4b5563', fontWeight: isToday ? 700 : 400, marginTop: 6 }}>
-                  {day}
-                </span>
+                {/* 1. Bar Plotting Area (strictly chartH tall, aligned to bottom 0-line) */}
+                <div
+                  style={{
+                    height: chartH,
+                    display: 'flex',
+                    alignItems: 'flex-end',
+                    justifyContent: 'center',
+                    position: 'relative',
+                  }}
+                >
+                  {/* Tooltip badge on hover */}
+                  {hovered?.day === day && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        bottom: `${barHeight + 6}px`,
+                        left: '50%',
+                        transform: 'translateX(-50%)',
+                        background: '#1e293b',
+                        color: '#ffffff',
+                        fontSize: 10,
+                        fontWeight: 600,
+                        padding: '2px 7px',
+                        borderRadius: 4,
+                        whiteSpace: 'nowrap',
+                        boxShadow: '0 4px 14px rgba(0,0,0,0.5)',
+                        border: '1px solid rgba(255,255,255,0.18)',
+                        zIndex: 20,
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      {count} {count === 1 ? 'lead' : 'leads'}
+                    </div>
+                  )}
+
+                  {/* The bar — starts strictly from 0 line, reaches exact grid height */}
+                  {count > 0 ? (
+                    <div
+                      style={{
+                        width: 14,
+                        height: `${barHeight}px`,
+                        background: isToday
+                          ? 'linear-gradient(180deg, #60a5fa 0%, #2563eb 100%)'
+                          : isHigh
+                          ? 'linear-gradient(180deg, #93c5fd 0%, #3b82f6 100%)'
+                          : 'linear-gradient(180deg, #e2e8f0 0%, #cbd5e1 100%)',
+                        boxShadow: isToday ? '0 0 8px rgba(96,165,250,0.55)' : 'none',
+                        borderRadius: '3px 3px 0 0',
+                        transition: 'height 0.25s ease',
+                      }}
+                    />
+                  ) : null}
+                </div>
+
+                {/* 2. Day Number below the 0 baseline */}
+                <div
+                  style={{
+                    height: 24,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: 8.5,
+                      color: isToday ? '#60a5fa' : '#9ca3af',
+                      fontWeight: isToday ? 700 : 400,
+                      background: isToday ? 'rgba(59,130,246,0.16)' : 'transparent',
+                      padding: isToday ? '1px 4px' : '0',
+                      borderRadius: isToday ? 3 : 0,
+                    }}
+                  >
+                    {day}
+                  </span>
+                </div>
               </div>
             )
           })}
