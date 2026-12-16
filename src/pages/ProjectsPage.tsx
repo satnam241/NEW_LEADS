@@ -102,6 +102,13 @@ export default function ProjectsPage() {
   const [uploadingMedia, setUploadingMedia] = useState(false)
   const [mediaTab, setMediaTab] = useState<'images' | 'videos' | 'map' | 'brochure'>('images')
   const [mediaUrlInput, setMediaUrlInput] = useState('')
+  const [mediaPreview, setMediaPreview] = useState<{
+    type: 'image' | 'video' | 'pdf';
+    url: string;
+    title: string;
+    items?: string[];
+    index?: number;
+  } | null>(null)
 
   // Project Form Media Inputs
   const [imagesInput, setImagesInput] = useState('')
@@ -257,19 +264,48 @@ export default function ProjectsPage() {
   }
 
   // ── Project Media Handlers ─────────────────────────────────────────────────
-  function openMediaModal(p: Project) {
+  function openMediaModal(p: Project, initialTab: 'images' | 'videos' | 'map' | 'brochure' = 'images') {
     setSelectedMediaProject(p)
+    setMediaTab(initialTab)
     setMediaUrlInput('')
     setMediaModalOpen(true)
   }
 
-  async function handleFileUpload(files: FileList | null, type: 'images' | 'videos' | 'map' | 'brochure') {
+  function openInWindowPreview(
+    type: 'image' | 'video' | 'pdf',
+    rawUrl: string,
+    title: string,
+    items?: string[],
+    index?: number
+  ) {
+    const resolved = resolveMediaUrl(rawUrl)
+    if (!resolved) return
+    const clean = resolved.toLowerCase().split('?')[0]
+    const effectiveType =
+      clean.endsWith('.pdf')
+        ? 'pdf'
+        : clean.match(/\.(mp4|webm|mov|mkv|3gp)$/) || clean.includes('/video/upload/')
+        ? 'video'
+        : type
+    setMediaPreview({ type: effectiveType, url: resolved, title, items, index })
+  }
+
+  async function handleFileUpload(files: FileList | null, type: 'images' | 'videos' | 'map' | 'brochure' | 'both') {
     if (!files || files.length === 0 || !selectedMediaProject) return
     setUploadingMedia(true)
     setError('')
     try {
       const formData = new FormData()
-      if (type === 'images') {
+      if (type === 'both') {
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i]
+          if (f.type.startsWith('video/') || /\.(mp4|webm|mov|mkv|3gp)$/i.test(f.name)) {
+            formData.append('videos', f)
+          } else {
+            formData.append('images', f)
+          }
+        }
+      } else if (type === 'images') {
         for (let i = 0; i < files.length; i++) {
           formData.append('images', files[i])
         }
@@ -286,7 +322,7 @@ export default function ProjectsPage() {
       const res = await uploadProjectMedia(selectedMediaProject._id, formData)
       setSelectedMediaProject(res.project)
       setProjects(prev => prev.map(p => p._id === res.project._id ? res.project : p))
-      setSuccessMsg(`✓ ${type.toUpperCase()} uploaded successfully!`)
+      setSuccessMsg(`✓ ${type === 'both' ? 'IMAGES & VIDEOS' : type.toUpperCase()} uploaded to Cloudinary successfully!`)
       setTimeout(() => setSuccessMsg(''), 4000)
     } catch (err: any) {
       setError(err?.message || 'Failed to upload media')
@@ -847,15 +883,30 @@ export default function ProjectsPage() {
                       </td>
                       <td style={{ padding: '8px 10px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <span style={{ fontSize: 10.5, padding: '2px 5px', borderRadius: 4, background: (p.images?.length || 0) > 0 ? 'rgba(56,189,248,0.12)' : 'rgba(255,255,255,0.04)', color: (p.images?.length || 0) > 0 ? '#38bdf8' : '#64748b', display: 'inline-flex', alignItems: 'center', gap: 3 }} title="Photos count">
+                          <button
+                            type="button"
+                            onClick={() => openMediaModal(p, 'images')}
+                            style={{ fontSize: 10.5, padding: '2px 5px', borderRadius: 4, border: 'none', cursor: 'pointer', background: (p.images?.length || 0) > 0 ? 'rgba(56,189,248,0.12)' : 'rgba(255,255,255,0.04)', color: (p.images?.length || 0) > 0 ? '#38bdf8' : '#64748b', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                            title="View/Upload Photos in Window"
+                          >
                             <Image size={11} /> {p.images?.length || 0}
-                          </span>
-                          <span style={{ fontSize: 10.5, padding: '2px 5px', borderRadius: 4, background: (p.videos?.length || 0) > 0 ? 'rgba(168,85,247,0.12)' : 'rgba(255,255,255,0.04)', color: (p.videos?.length || 0) > 0 ? '#c084fc' : '#64748b', display: 'inline-flex', alignItems: 'center', gap: 3 }} title="Videos count">
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openMediaModal(p, 'videos')}
+                            style={{ fontSize: 10.5, padding: '2px 5px', borderRadius: 4, border: 'none', cursor: 'pointer', background: (p.videos?.length || 0) > 0 ? 'rgba(168,85,247,0.12)' : 'rgba(255,255,255,0.04)', color: (p.videos?.length || 0) > 0 ? '#c084fc' : '#64748b', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                            title="View/Upload Videos in Window"
+                          >
                             <Video size={11} /> {p.videos?.length || 0}
-                          </span>
-                          <span style={{ fontSize: 10.5, padding: '2px 5px', borderRadius: 4, background: p.map ? 'rgba(34,197,94,0.12)' : 'rgba(255,255,255,0.04)', color: p.map ? '#86efac' : '#64748b', display: 'inline-flex', alignItems: 'center', gap: 3 }} title="Layout map status">
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openMediaModal(p, 'map')}
+                            style={{ fontSize: 10.5, padding: '2px 5px', borderRadius: 4, border: 'none', cursor: 'pointer', background: p.map ? 'rgba(34,197,94,0.12)' : 'rgba(255,255,255,0.04)', color: p.map ? '#86efac' : '#64748b', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                            title="View/Upload Layout Map in Window"
+                          >
                             <Map size={11} /> {p.map ? 'Map' : '—'}
-                          </span>
+                          </button>
                         </div>
                       </td>
                       <td style={{ padding: '8px 10px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
@@ -1756,7 +1807,7 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
                       1. First Message (All Incoming Leads)
                     </h4>
                     <p style={{ margin: '2px 0 0', fontSize: 11, color: '#94a3b8' }}>
-                      Har nayi aane wali lead ko automatically first yahi message send hoga
+                      This message will be automatically sent as the first message to every new incoming lead
                     </p>
                   </div>
                 </div>
@@ -2398,7 +2449,7 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
                 <textarea
                   className="input-base"
                   rows={2}
-                  placeholder="Optional: Agar is project ke liye koi alag first message chahiye toh yahan likhein, warna khali chhod dein..."
+                  placeholder="Optional: Enter a custom first message for this project, or leave blank to use the default greeting..."
                   value={welcomeMessage}
                   onChange={e => setWelcomeMessage(e.target.value)}
                   style={{ borderColor: 'rgba(59, 130, 246, 0.4)' }}
@@ -2484,9 +2535,13 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
                     />
                     {mapInput && (
                       <div style={{ marginTop: 4 }}>
-                        <a href={resolveMediaUrl(mapInput)} target="_blank" rel="noreferrer" style={{ fontSize: 11, color: '#38bdf8', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <button
+                          type="button"
+                          onClick={() => openInWindowPreview('image', mapInput, `${name || 'Project'} • Layout Map`)}
+                          style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: 11, color: '#38bdf8', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                        >
                           <Eye size={11} /> Preview Map
-                        </a>
+                        </button>
                       </div>
                     )}
                   </div>
@@ -2496,15 +2551,19 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
                     </label>
                     <input
                       className="input-base"
-                      placeholder="e.g. /public/uploads/... or https://.../brochure.pdf"
+                      placeholder="e.g. https://res.cloudinary.com/.../brochure.pdf"
                       value={brochureInput}
                       onChange={e => setBrochureInput(e.target.value)}
                     />
                     {brochureInput && (
                       <div style={{ marginTop: 4 }}>
-                        <a href={resolveMediaUrl(brochureInput)} target="_blank" rel="noreferrer" style={{ fontSize: 11, color: '#38bdf8', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <button
+                          type="button"
+                          onClick={() => openInWindowPreview('pdf', brochureInput, `${name || 'Project'} • Brochure PDF`)}
+                          style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: 11, color: '#38bdf8', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                        >
                           <Eye size={11} /> Preview PDF
-                        </a>
+                        </button>
                       </div>
                     )}
                   </div>
@@ -2772,51 +2831,84 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
             <div style={{ background: '#18181b', border: '1px dashed rgba(255,255,255,0.15)', borderRadius: 12, padding: 18, textAlign: 'center', marginBottom: 20 }}>
               <Upload size={28} style={{ color: '#94a3b8', margin: '0 auto 8px', display: 'block' }} />
               <div style={{ fontSize: 13, fontWeight: 600, color: '#fff', marginBottom: 4 }}>
-                {mediaTab === 'images' && 'Upload Photos / Property Images (JPG, PNG, WebP)'}
-                {mediaTab === 'videos' && 'Upload Walkthrough Video (MP4, WebM - up to 100MB)'}
-                {mediaTab === 'map' && 'Upload Master Layout Plan / Naksha Image'}
+                {mediaTab === 'images' && 'Upload Unlimited Photos / Property Images (JPG, PNG, WebP)'}
+                {mediaTab === 'videos' && 'Upload Unlimited Walkthrough Videos (MP4, WebM - up to 250MB each)'}
+                {mediaTab === 'map' && 'Upload Master Layout Plan / Naksha (Image or PDF)'}
                 {mediaTab === 'brochure' && 'Upload Project Brochure (PDF Document)'}
               </div>
               <p style={{ fontSize: 11, color: '#94a3b8', margin: '0 0 12px' }}>
-                Files will be saved directly on the server and sent over WhatsApp when requested.
+                All files & links are stored project-wise on Cloudinary and open directly in this window.
               </p>
 
-              <label
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '8px 16px',
-                  borderRadius: 8,
-                  fontSize: 12,
-                  fontWeight: 700,
-                  background: 'linear-gradient(135deg,#2563eb,#3b82f6)',
-                  color: '#fff',
-                  cursor: uploadingMedia ? 'not-allowed' : 'pointer',
-                  opacity: uploadingMedia ? 0.6 : 1,
-                }}
-              >
-                <Plus size={14} /> {uploadingMedia ? 'Uploading...' : 'Choose File(s) to Upload'}
-                <input
-                  type="file"
-                  multiple={mediaTab === 'images' || mediaTab === 'videos'}
-                  accept={
-                    mediaTab === 'images'
-                      ? 'image/*'
-                      : mediaTab === 'videos'
-                      ? 'video/*'
-                      : mediaTab === 'map'
-                      ? 'image/*'
-                      : 'application/pdf'
-                  }
-                  style={{ display: 'none' }}
-                  disabled={uploadingMedia}
-                  onChange={e => {
-                    handleFileUpload(e.target.files, mediaTab)
-                    e.target.value = ''
+              <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '8px 16px',
+                    borderRadius: 8,
+                    fontSize: 12,
+                    fontWeight: 700,
+                    background: 'linear-gradient(135deg,#2563eb,#3b82f6)',
+                    color: '#fff',
+                    cursor: uploadingMedia ? 'not-allowed' : 'pointer',
+                    opacity: uploadingMedia ? 0.6 : 1,
                   }}
-                />
-              </label>
+                >
+                  <Plus size={14} /> {uploadingMedia ? 'Uploading to Cloudinary...' : 'Choose File(s) to Upload'}
+                  <input
+                    type="file"
+                    multiple={mediaTab === 'images' || mediaTab === 'videos'}
+                    accept={
+                      mediaTab === 'images'
+                        ? 'image/*'
+                        : mediaTab === 'videos'
+                        ? 'video/*'
+                        : mediaTab === 'map'
+                        ? 'image/*,application/pdf'
+                        : 'application/pdf'
+                    }
+                    style={{ display: 'none' }}
+                    disabled={uploadingMedia}
+                    onChange={e => {
+                      handleFileUpload(e.target.files, mediaTab)
+                      e.target.value = ''
+                    }}
+                  />
+                </label>
+
+                {(mediaTab === 'images' || mediaTab === 'videos') && (
+                  <label
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '8px 16px',
+                      borderRadius: 8,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      background: 'linear-gradient(135deg,#7c3aed,#2563eb)',
+                      color: '#fff',
+                      cursor: uploadingMedia ? 'not-allowed' : 'pointer',
+                      opacity: uploadingMedia ? 0.6 : 1,
+                    }}
+                  >
+                    <Upload size={14} /> Upload Both (Images + Videos)
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*,video/*"
+                      style={{ display: 'none' }}
+                      disabled={uploadingMedia}
+                      onChange={e => {
+                        handleFileUpload(e.target.files, 'both')
+                        e.target.value = ''
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
 
               {/* Direct URL Input */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 14, maxWidth: 520, margin: '14px auto 0' }}>
@@ -2867,12 +2959,19 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
                             aspectRatio: '16/10',
                           }}
                         >
-                          <a
-                            href={fullUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            title="Click to view full photo"
-                            style={{ display: 'block', width: '100%', height: '100%' }}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openInWindowPreview(
+                                'image',
+                                imgUrl,
+                                `${selectedMediaProject.name} • Photo ${idx + 1}`,
+                                selectedMediaProject.images || [],
+                                idx
+                              )
+                            }
+                            title="Click to view full photo in window"
+                            style={{ display: 'block', width: '100%', height: '100%', padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
                           >
                             <img
                               src={fullUrl}
@@ -2880,7 +2979,7 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
                               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                               onError={(e: any) => { e.target.src = 'https://placehold.co/300x200?text=Image+Unavailable'; }}
                             />
-                          </a>
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleDeleteMedia('image', imgUrl)}
@@ -2939,24 +3038,32 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
                               </span>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                              <a
-                                href={fullUrl}
-                                target="_blank"
-                                rel="noreferrer"
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openInWindowPreview(
+                                    'video',
+                                    vidUrl,
+                                    `${selectedMediaProject.name} • Walkthrough Video ${idx + 1}`,
+                                    selectedMediaProject.videos || [],
+                                    idx
+                                  )
+                                }
                                 style={{
                                   padding: '4px 10px',
                                   borderRadius: 6,
                                   fontSize: 11,
                                   background: 'rgba(255,255,255,0.08)',
                                   color: '#38bdf8',
-                                  textDecoration: 'none',
+                                  border: 'none',
+                                  cursor: 'pointer',
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: 4,
                                 }}
                               >
                                 <Eye size={12} /> View Full
-                              </a>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => handleDeleteMedia('video', vidUrl)}
@@ -3005,10 +3112,15 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                         <span style={{ fontSize: 12, color: '#86efac', fontWeight: 600 }}>✓ Master Layout Map Active</span>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <a
-                            href={resolveMediaUrl(selectedMediaProject.map)}
-                            target="_blank"
-                            rel="noreferrer"
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openInWindowPreview(
+                                'image',
+                                selectedMediaProject.map!,
+                                `${selectedMediaProject.name} • Master Layout Map`
+                              )
+                            }
                             style={{
                               padding: '4px 10px',
                               borderRadius: 6,
@@ -3016,14 +3128,14 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
                               background: 'rgba(56, 189, 248, 0.15)',
                               color: '#38bdf8',
                               border: '1px solid rgba(56, 189, 248, 0.3)',
-                              textDecoration: 'none',
+                              cursor: 'pointer',
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: 4,
                             }}
                           >
-                            <ExternalLink size={12} /> Open Full Map
-                          </a>
+                            <Eye size={12} /> View Full Map
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleDeleteMedia('map')}
@@ -3045,18 +3157,34 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
                           </button>
                         </div>
                       </div>
-                      <a
-                        href={resolveMediaUrl(selectedMediaProject.map)}
-                        target="_blank"
-                        rel="noreferrer"
-                        title="Click to view full layout map"
-                      >
-                        <img
-                          src={resolveMediaUrl(selectedMediaProject.map)}
-                          alt="Master Layout Map"
-                          style={{ maxWidth: '100%', maxHeight: 360, objectFit: 'contain', margin: '0 auto', display: 'block', borderRadius: 8, cursor: 'pointer' }}
-                        />
-                      </a>
+                      {resolveMediaUrl(selectedMediaProject.map).toLowerCase().split('?')[0].endsWith('.pdf') ? (
+                        <div style={{ borderRadius: 8, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.1)', height: 340, background: '#111' }}>
+                          <iframe
+                            src={resolveMediaUrl(selectedMediaProject.map)}
+                            title="Master Layout Map PDF"
+                            style={{ width: '100%', height: '100%', border: 'none' }}
+                          />
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openInWindowPreview(
+                              'image',
+                              selectedMediaProject.map!,
+                              `${selectedMediaProject.name} • Master Layout Map`
+                            )
+                          }
+                          title="Click to view full layout map in window"
+                          style={{ display: 'block', width: '100%', padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                        >
+                          <img
+                            src={resolveMediaUrl(selectedMediaProject.map)}
+                            alt="Master Layout Map"
+                            style={{ maxWidth: '100%', maxHeight: 360, objectFit: 'contain', margin: '0 auto', display: 'block', borderRadius: 8 }}
+                          />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -3080,24 +3208,30 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
                           </div>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <a
-                            href={resolveMediaUrl(selectedMediaProject.brochure)}
-                            target="_blank"
-                            rel="noreferrer"
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openInWindowPreview(
+                                'pdf',
+                                selectedMediaProject.brochure!,
+                                `${selectedMediaProject.name} • Official Brochure PDF`
+                              )
+                            }
                             style={{
                               padding: '6px 12px',
                               borderRadius: 6,
                               fontSize: 12,
                               background: 'rgba(255,255,255,0.08)',
                               color: '#38bdf8',
-                              textDecoration: 'none',
+                              border: 'none',
+                              cursor: 'pointer',
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: 4,
                             }}
                           >
-                            <Eye size={13} /> View / Download PDF
-                          </a>
+                            <Eye size={13} /> View Full PDF
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleDeleteMedia('brochure')}
@@ -3136,6 +3270,127 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
               <button className="btn-secondary" onClick={() => setMediaModalOpen(false)}>
                 Close
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {/* ── IN-WINDOW MEDIA LIGHTBOX MODAL (No New Tab) ── */}
+      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {mediaPreview && (
+        <div
+          onClick={() => setMediaPreview(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.88)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1200,
+            padding: 20,
+          }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 960,
+              maxHeight: '92vh',
+              background: '#18181b',
+              border: '1px solid rgba(255,255,255,0.14)',
+              borderRadius: 14,
+              padding: 16,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {mediaPreview.title}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                {mediaPreview.items && mediaPreview.items.length > 1 && typeof mediaPreview.index === 'number' && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => {
+                        const total = mediaPreview.items!.length
+                        const prevIdx = (mediaPreview.index! - 1 + total) % total
+                        openInWindowPreview(
+                          mediaPreview.type === 'pdf' ? 'image' : mediaPreview.type,
+                          mediaPreview.items![prevIdx],
+                          `${selectedMediaProject?.name || 'Project'} • ${prevIdx + 1} / ${total}`,
+                          mediaPreview.items,
+                          prevIdx
+                        )
+                      }}
+                    >
+                      ← Prev
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => {
+                        const total = mediaPreview.items!.length
+                        const nextIdx = (mediaPreview.index! + 1) % total
+                        openInWindowPreview(
+                          mediaPreview.type === 'pdf' ? 'image' : mediaPreview.type,
+                          mediaPreview.items![nextIdx],
+                          `${selectedMediaProject?.name || 'Project'} • ${nextIdx + 1} / ${total}`,
+                          mediaPreview.items,
+                          nextIdx
+                        )
+                      }}
+                    >
+                      Next →
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMediaPreview(null)}
+                  style={{ background: 'rgba(255,255,255,0.08)', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', padding: '6px 8px', display: 'flex', alignItems: 'center' }}
+                  title="Close preview"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div style={{ flex: 1, minHeight: 240, maxHeight: '78vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#09090b', borderRadius: 10, overflow: 'hidden' }}>
+              {mediaPreview.type === 'image' && (
+                <img
+                  src={mediaPreview.url}
+                  alt={mediaPreview.title}
+                  style={{ maxWidth: '100%', maxHeight: '78vh', objectFit: 'contain', display: 'block' }}
+                />
+              )}
+              {mediaPreview.type === 'video' && (
+                <video
+                  key={mediaPreview.url}
+                  src={mediaPreview.url}
+                  controls
+                  autoPlay
+                  playsInline
+                  style={{ width: '100%', maxHeight: '78vh', display: 'block', background: '#000' }}
+                >
+                  Your browser does not support video playback.
+                </video>
+              )}
+              {mediaPreview.type === 'pdf' && (
+                <iframe
+                  src={mediaPreview.url}
+                  title={mediaPreview.title}
+                  style={{ width: '100%', height: '75vh', border: 'none', background: '#fff' }}
+                />
+              )}
             </div>
           </div>
         </div>
