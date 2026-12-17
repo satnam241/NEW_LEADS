@@ -392,26 +392,31 @@ export async function fetchStats(): Promise<LeadStats> {
   Lost:        raw.lostCount       ?? 0,
 }
 
+    let finalTotal = totalLeads
+    let bySource: Record<string, number> = {}
     try {
       const summaryRes = await fetch(`${API_BASE}/admin/stats/summary`, { headers })
       if (summaryRes.ok) {
         const summary = await summaryRes.json()
+        if (typeof summary.total === 'number') finalTotal = summary.total
         if (summary.byStatus) byStatus = summary.byStatus
+        if (summary.bySource) bySource = summary.bySource
       }
     } catch { /* fallback to old byStatus above */ }
 
-    const bySource: Record<string, number> = {}
-    try {
-      const srcRes = await fetch(`${API_BASE}/admin/leads?page=1&limit=5000`, { headers })
-      if (srcRes.ok) {
-        const srcData = await srcRes.json()
-        const allLeads: any[] = srcData.leads ?? []
-        for (const lead of allLeads) {
-          const src = lead.source ?? 'Manual'
-          bySource[src] = (bySource[src] ?? 0) + 1
+    if (Object.keys(bySource).length === 0) {
+      try {
+        const srcRes = await fetch(`${API_BASE}/admin/leads?page=1&limit=100`, { headers })
+        if (srcRes.ok) {
+          const srcData = await srcRes.json()
+          const allLeads: any[] = srcData.leads ?? []
+          for (const lead of allLeads) {
+            const src = lead.source ?? 'Manual'
+            bySource[src] = (bySource[src] ?? 0) + 1
+          }
         }
-      }
-    } catch { }
+      } catch { }
+    }
 
     let todayFollowups   = 0
     let overdueFollowups = 0
@@ -425,10 +430,10 @@ export async function fetchStats(): Promise<LeadStats> {
     } catch { }
 
     return {
-      total:            totalLeads,
+      total:            finalTotal,
       byStatus,
       bySource,
-      thisMonth:        totalLeads,
+      thisMonth:        finalTotal,
       todayFollowups,
       overdueFollowups,
     }

@@ -14,6 +14,7 @@ import {
   Award,
   Flame,
   Clock,
+  Sparkles,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchAgentPerformance, fetchLeads } from "@/lib/api";
@@ -34,6 +35,7 @@ import ExportDropdown from '@/components/modals/ExportDropdown'
 const STATUS_COLORS: Record<string, string> = {
   New: "#1277e3",
   Contacted: "#f59e0b",
+  Interested: "#ec4899",
   Negotiation: "#8b5cf6",
   Visitor: "#06b6d4",
   Closed: "#10b981",
@@ -144,49 +146,64 @@ export default function ReportsPage() {
   const bySource = stats?.bySource ?? {};
   const totalLeads = stats?.total ?? 0;
 
-  // ✅ FIX 1: No wrong fallbacks — exact 0 dikhao agar key nahi hai
-  const newCount = byStatus["New"] ?? 0;
-  const contactedCount = byStatus["Contacted"] ?? 0;
-  const closedCount = byStatus["Closed"] ?? 0;
-  const lostCount = byStatus["Lost"] ?? 0;
-  const negotiationCount = byStatus["Negotiation"] ?? 0; // ❌ was: ?? interestedCount
-  const visitorCount = byStatus["Visitor"] ?? 0; // ❌ was: ?? newCount (causing 81!)
+  const newCount = byStatus["New"] ?? byStatus["new"] ?? 0;
+  const contactedCount = byStatus["Contacted"] ?? byStatus["contacted"] ?? 0;
+  const interestedCount = byStatus["Interested"] ?? byStatus["interested"] ?? 0;
+  const closedCount = byStatus["Closed"] ?? byStatus["closed"] ?? 0;
+  const lostCount = byStatus["Lost"] ?? byStatus["lost"] ?? 0;
+  const negotiationCount = byStatus["Negotiation"] ?? byStatus["negotiation"] ?? 0;
+  const visitorCount = byStatus["Visitor"] ?? byStatus["visitor"] ?? 0;
 
   const winRate =
     totalLeads > 0 ? Math.round((closedCount / totalLeads) * 100) : 0;
   const todayFollowups = stats?.todayFollowups ?? todayFU.length;
   const overdueFollowups = stats?.overdueFollowups ?? 0;
 
-  // ✅ FIX 2: Source keys — both lowercase and PascalCase try karo
-  const facebookCount = bySource["facebook"] ?? bySource["Facebook"] ?? 0;
-  const whatsappCount = bySource["whatsapp"] ?? bySource["WhatsApp"] ?? 0;
-  const metaAdsCount =
-    bySource["Meta Ads"] ?? bySource["meta ads"] ?? bySource["metaads"] ?? 0;
-  const manualCount =
-    (bySource["Manual"] ?? bySource["manual"] ?? 0) +
-    (bySource["admin-manual"] ?? 0);
-  const importedCount = bySource["Imported"] ?? bySource["imported"] ?? 0;
+  // Aggregate all source keys cleanly without losing variants or extra sources
+  const normalizedSources = Object.entries(bySource).reduce<Record<string, number>>((acc, [rawKey, count]) => {
+    const k = (rawKey || "").trim().toLowerCase();
+    let label = (rawKey || "").trim() || "Other";
+    if (k === "facebook" || k === "fb" || k === "facebook_lead_ads") label = "Facebook";
+    else if (k === "whatsapp" || k === "wa" || k.startsWith("whatsapp")) label = "WhatsApp";
+    else if (k === "meta ads" || k === "meta_ads" || k === "metaads" || k === "meta") label = "Meta Ads";
+    else if (k === "manual" || k === "admin-manual" || k === "admin") label = "Manual";
+    else if (k === "import" || k === "imported" || k === "csv" || k === "excel") label = "Imported";
+    acc[label] = (acc[label] || 0) + (Number(count) || 0);
+    return acc;
+  }, {});
+
+  const facebookCount = normalizedSources["Facebook"] ?? 0;
+  const whatsappCount = normalizedSources["WhatsApp"] ?? 0;
+  const metaAdsCount = normalizedSources["Meta Ads"] ?? 0;
+  const manualCount = normalizedSources["Manual"] ?? 0;
+  const importedCount = normalizedSources["Imported"] ?? 0;
+
+  const SOURCE_COLORS: Record<string, string> = {
+    Facebook: "#4f46e5",
+    WhatsApp: "#10b981",
+    "Meta Ads": "#6366f1",
+    Manual: "#64748b",
+    Imported: "#0891b2",
+  };
+  const baseSourceOrder = ["Facebook", "WhatsApp", "Meta Ads", "Manual", "Imported"];
+  const extraSourceKeys = Object.keys(normalizedSources).filter(
+    (k) => !baseSourceOrder.includes(k) && (normalizedSources[k] ?? 0) > 0
+  );
+  const sourceRows = [...baseSourceOrder, ...extraSourceKeys].map((label) => ({
+    label,
+    value: normalizedSources[label] ?? 0,
+    color: SOURCE_COLORS[label] ?? "#f59e0b",
+  }));
 
   const statusData = [
     { name: "New", value: newCount, fill: STATUS_COLORS.New },
     { name: "Contacted", value: contactedCount, fill: STATUS_COLORS.Contacted },
-    {
-      name: "Negotiation",
-      value: negotiationCount,
-      fill: STATUS_COLORS.Negotiation,
-    },
+    { name: "Interested", value: interestedCount, fill: STATUS_COLORS.Interested },
+    { name: "Negotiation", value: negotiationCount, fill: STATUS_COLORS.Negotiation },
     { name: "Visitor", value: visitorCount, fill: STATUS_COLORS.Visitor },
     { name: "Closed", value: closedCount, fill: STATUS_COLORS.Closed },
     { name: "Lost", value: lostCount, fill: STATUS_COLORS.Lost },
   ];
-
-  const sourceData = [
-    { name: "Facebook", value: facebookCount, fill: "#4f46e5" },
-    { name: "WhatsApp", value: whatsappCount, fill: "#10b981" },
-    { name: "Meta Ads", value: metaAdsCount, fill: "#6366f1" },
-    { name: "Manual", value: manualCount, fill: "#64748b" },
-    { name: "Imported", value: importedCount, fill: "#0891b2" },
-  ].filter((d) => d.value > 0);
 
   const downloadReport = () => {
     const rows: string[][] = [
@@ -366,11 +383,80 @@ const leads =exportData?.data ??[]
         />
       </div>
 
-      {/* NEGOTIATION + VISITOR */}
-      {/* ✅ Stacks to a single column on mobile — at 2 fixed columns these
-          cards (icon + label + value + badge) get squeezed too tight on
-          a phone. Tablet/desktop keep the original side-by-side layout. */}
-      <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 12, }}>
+      {/* INTERESTED + NEGOTIATION + VISITOR */}
+      <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(3, 1fr)", gap: 12 }}>
+        <div
+          className="card"
+          style={{
+            padding: isMobile ? "16px 16px" : "18px 20px",
+            display: "flex",
+            alignItems: "center",
+            gap: 16,
+            borderLeft: "4px solid #ec4899",
+            background: "#3C3C3C",
+            borderRadius: 16,
+            border: "1px solid rgba(255,255,255,.08)",
+            boxShadow: "0 10px 30px rgba(0,0,0,.18)",
+          }}
+        >
+          <div
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: 12,
+              background: "rgba(236,72,153,.14)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+            }}
+          >
+            <Sparkles size={20} color="#f472b6" />
+          </div>
+          <div style={{ flex: 1 }}>
+            <p
+              style={{
+                fontSize: 10,
+                fontWeight: 600,
+                color: "#94a3b8",
+                textTransform: "uppercase",
+                letterSpacing: "0.05em",
+              }}
+            >
+              Interested
+            </p>
+            <p
+              style={{
+                fontSize: 28,
+                fontWeight: 800,
+                color: "#ffffff",
+                lineHeight: 1.1,
+                letterSpacing: "-0.02em",
+              }}
+            >
+              {interestedCount}
+            </p>
+            <p style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>
+              Leads marked as interested
+            </p>
+          </div>
+          {interestedCount > 0 && (
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                background: "rgba(236,72,153,.14)",
+                color: "#f9a8d4",
+                borderRadius: 20,
+                padding: "4px 10px",
+                border: "1px solid rgba(236,72,153,.25)",
+                whiteSpace: "nowrap",
+              }}
+            >
+              ✨ {interestedCount} warm
+            </span>
+          )}
+        </div>
         <div
           className="card"
           style={{
@@ -544,7 +630,7 @@ const leads =exportData?.data ??[]
             </h3>
           </div>
           <ResponsiveContainer width="100%" height={210}>
-            <BarChart data={statusData} barSize={34} barCategoryGap="30%">
+            <BarChart data={statusData} barSize={28} barCategoryGap="24%">
               <CartesianGrid
                 strokeDasharray="3 3"
                 stroke="rgba(255,255,255,.08)"
@@ -552,9 +638,10 @@ const leads =exportData?.data ??[]
               />
               <XAxis
                 dataKey="name"
-                tick={{ fontSize: 11, fill: "#94a3b8  ", fontWeight: 600 }}
+                tick={{ fontSize: 10.5, fill: "#94a3b8", fontWeight: 600 }}
                 axisLine={false}
                 tickLine={false}
+                interval={0}
               />
               <YAxis
                 tick={{ fontSize: 11, fill: "#94a3b8" }}
@@ -667,6 +754,11 @@ const leads =exportData?.data ??[]
               color: STATUS_COLORS.Contacted,
             },
             {
+              label: "Interested",
+              value: interestedCount,
+              color: STATUS_COLORS.Interested,
+            },
+            {
               label: "Negotiation",
               value: negotiationCount,
               color: STATUS_COLORS.Negotiation,
@@ -748,13 +840,7 @@ const leads =exportData?.data ??[]
           >
             Lead Sources
           </h3>
-          {[
-            { label: "Facebook", value: facebookCount, color: "#4f46e5" },
-            { label: "WhatsApp", value: whatsappCount, color: "#10b981" },
-            { label: "Meta Ads", value: metaAdsCount, color: "#6366f1" },
-            { label: "Manual", value: manualCount, color: "#64748b" },
-            { label: "Imported", value: importedCount, color: "#0891b2" },
-          ].map(({ label, value, color }) => (
+          {sourceRows.map(({ label, value, color }) => (
             <div
               key={label}
               style={{
@@ -762,10 +848,20 @@ const leads =exportData?.data ??[]
                 alignItems: "center",
                 justifyContent: "space-between",
                 padding: "8px 0",
-                borderBottom: "1px solid rgba(255,255,255,.05",
+                borderBottom: "1px solid rgba(255,255,255,.05)",
               }}
             >
-              <span style={{ fontSize: 13, color: "#cbd5e1" }}>{label}</span>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: "50%",
+                    background: color,
+                  }}
+                />
+                <span style={{ fontSize: 13, color: "#cbd5e1" }}>{label}</span>
+              </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <div
                   style={{
@@ -780,7 +876,18 @@ const leads =exportData?.data ??[]
                     maxWidth: 80,
                   }}
                 />
-                <span style={{ fontSize: 12, fontWeight: 700, color:'#cbd5e1' }}>
+                <span
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    color: "#fff",
+                    background: `${color}22`,
+                    padding: "2px 10px",
+                    borderRadius: 99,
+                    minWidth: 32,
+                    textAlign: "center",
+                  }}
+                >
                   {value}
                 </span>
               </div>
@@ -788,19 +895,9 @@ const leads =exportData?.data ??[]
           ))}
           <p style={{ fontSize: 11, color: "#94a3b8", marginTop: 12 }}>
             Total:{" "}
-
-<strong
-style={{
-color:"#ffffff"
-}}
->
-
-            {facebookCount +
-              whatsappCount +
-              metaAdsCount +
-              manualCount +
-              importedCount}
-              </strong>
+            <strong style={{ color: "#ffffff" }}>
+              {sourceRows.reduce((sum, r) => sum + r.value, 0)}
+            </strong>
           </p>
         </div>
       </div>
@@ -841,6 +938,11 @@ color:"#ffffff"
               value: overdueFollowups,
               color: "#ef4444",
               urgent: overdueFollowups > 0,
+            },
+            {
+              label: "Interested",
+              value: interestedCount,
+              color: "#ec4899",
             },
             {
               label: "In Negotiation",
