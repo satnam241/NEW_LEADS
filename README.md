@@ -203,7 +203,5 @@ Production builds automatically split vendor bundles into dedicated chunks for f
 
 ---
 
-## 7. Deployment (Vercel / Static Host / Nginx)
-
-- **Vercel:** `vercel.json` is preconfigured with `{ "rewrites": [{ "source": "/(.*)", "destination": "/" }] }` so deep links like `/leads` or `/reports` resolve cleanly on browser refresh.
+## 7. Deployment (Static Host / Nginx)
 - **Nginx (VPS Static Hosting):** Build with `npm run build`, serve `dist/`, and configure `try_files $uri $uri/ /index.html;` so React Router handles client-side routes. Ensure HTTPS is active so the Service Worker (`/sw.js`) and Web Push notifications work across browsers.
