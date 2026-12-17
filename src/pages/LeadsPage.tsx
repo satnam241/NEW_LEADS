@@ -332,6 +332,27 @@ export default function LeadsPage() {
             >
               ❄️ Cold Leads
             </button>
+            <button
+              type="button"
+              onClick={() => handleFilters({ ...filters, sortBy: filters.sortBy === 'score' ? 'recent' : 'score' })}
+              style={{
+                fontSize: 12,
+                fontWeight: 700,
+                padding: '4px 11px',
+                borderRadius: 6,
+                border: filters.sortBy === 'score' ? '1.5px solid #a855f7' : '1px solid rgba(255,255,255,0.1)',
+                cursor: 'pointer',
+                background: filters.sortBy === 'score' ? 'rgba(168,85,247,0.28)' : 'rgba(255,255,255,0.04)',
+                color: filters.sortBy === 'score' ? '#e9d5ff' : '#cbd5e1',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+                transition: 'all 0.15s ease',
+              }}
+              title="Sort leads from highest dynamic score (0–100) to lowest"
+            >
+              ⚡ {filters.sortBy === 'score' ? 'Sorted by Score' : 'Sort by Score'}
+            </button>
           </div>
         </div>
 

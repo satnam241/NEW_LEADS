@@ -1,14 +1,31 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  AlertTriangle, CheckCircle2, Clock3, Filter, Loader2, MessageSquare,
-  Plus, Search, Send, Users, X,
+  AlertTriangle, BarChart3, CheckCircle2, Clock3, Filter, Loader2, MessageSquare,
+  Play, Plus, Search, Send, ShieldCheck, Users, X,
 } from 'lucide-react'
 // ⚠️ Adjust this import path to wherever your real api.ts lives
-import { fetchCampaigns, fetchCampaignStats, fetchAudienceCounts, createCampaign, fetchTemplates, type Campaign, type CampaignStatus, type SimpleTemplate } from '../lib/api'
+import {
+  fetchCampaigns,
+  fetchCampaignStats,
+  fetchAudienceCounts,
+  createCampaign,
+  fetchTemplates,
+  fetchCampaignPacing,
+  updateCampaignPacing,
+  fetchCampaignAnalytics,
+  resumeCampaign,
+  type Campaign,
+  type CampaignStatus,
+  type CampaignPacingStatus,
+  type CampaignAnalytics,
+  type SimpleTemplate,
+} from '../lib/api'
+import { createRealtimeSocket } from '../lib/realtime'
 
 const statusTone: Record<CampaignStatus, { bg: string; color: string; dot: string }> = {
   Draft: { bg: 'rgba(148,163,184,.12)', color: '#cbd5e1', dot: '#94a3b8' },
   Running: { bg: 'rgba(139,92,246,.15)', color: '#c4b5fd', dot: '#8b5cf6' },
+  Paused: { bg: 'rgba(245,158,11,.15)', color: '#fcd34d', dot: '#f59e0b' },
   Completed: { bg: 'rgba(34,197,94,.13)', color: '#86efac', dot: '#22c55e' },
   Failed: { bg: 'rgba(239,68,68,.13)', color: '#fca5a5', dot: '#ef4444' },
 }
@@ -45,20 +62,37 @@ export default function CampaignsPage() {
   const [selectedTemplateName, setSelectedTemplateName] = useState('')
   const [createdMessage, setCreatedMessage] = useState('')
 
+  // Anti-Ban Pacing state
+  const [pacing, setPacing] = useState<CampaignPacingStatus | null>(null)
+  const [pacingOpen, setPacingOpen] = useState(false)
+  const [pacingSaving, setPacingSaving] = useState(false)
+  const [pacingForm, setPacingForm] = useState({ dailyCap: 150, minDelayMs: 4000, maxDelayMs: 9000, warmUpMode: true })
+
+  // Funnel Analytics modal state
+  const [analyticsOpen, setAnalyticsOpen] = useState(false)
+  const [analyticsLoading, setAnalyticsLoading] = useState(false)
+  const [analyticsData, setAnalyticsData] = useState<CampaignAnalytics | null>(null)
+  const [resumingId, setResumingId] = useState<string | null>(null)
+
   async function loadAll() {
     setLoading(true)
     setLoadError('')
     try {
-      const [campaignList, statsData, audienceData, templateList] = await Promise.all([
+      const [campaignList, statsData, audienceData, templateList, pacingData] = await Promise.all([
         fetchCampaigns({ search: query, status, audience }),
         fetchCampaignStats(),
         fetchAudienceCounts(),
         fetchTemplates(),
+        fetchCampaignPacing().catch(() => null),
       ])
       setCampaigns(campaignList)
       setStats(statsData)
       setAudienceCounts(audienceData)
       setTemplates(templateList)
+      if (pacingData) {
+        setPacing(pacingData)
+        setPacingForm(pacingData.config)
+      }
       setSelectedTemplateName(current => current || templateList[0]?.name || '')
       setSelectedAudience(current => (current && audienceData[current] !== undefined ? current : Object.keys(audienceData)[0] || ''))
     } catch (err) {
@@ -72,6 +106,71 @@ export default function CampaignsPage() {
     loadAll()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, status, audience])
+
+  // Live Socket.IO campaign:progress listener
+  useEffect(() => {
+    const token = localStorage.getItem('token')
+    if (!token) return
+    const socket = createRealtimeSocket(token)
+    socket.on('campaign:progress', (evt: { campaignId: string; sent: number; failed: number; total: number; status: CampaignStatus; pausedReason?: string | null }) => {
+      setCampaigns(prev =>
+        prev.map(c =>
+          c._id === evt.campaignId
+            ? { ...c, sent: evt.sent, failed: evt.failed, status: evt.status, pausedReason: evt.pausedReason ?? c.pausedReason }
+            : c
+        )
+      )
+      if (evt.status !== 'Running') {
+        fetchCampaignStats().then(setStats).catch(() => {})
+        fetchCampaignPacing().then(setPacing).catch(() => {})
+      }
+    })
+    return () => {
+      socket.disconnect()
+    }
+  }, [])
+
+  async function openAnalytics(campaignId: string) {
+    setAnalyticsOpen(true)
+    setAnalyticsLoading(true)
+    try {
+      const data = await fetchCampaignAnalytics(campaignId)
+      setAnalyticsData(data)
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to load analytics')
+      setAnalyticsOpen(false)
+    } finally {
+      setAnalyticsLoading(false)
+    }
+  }
+
+  async function handleResume(campaignId: string) {
+    setResumingId(campaignId)
+    try {
+      await resumeCampaign(campaignId)
+      setCreatedMessage('Campaign resumed.')
+      await loadAll()
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to resume campaign')
+    } finally {
+      setResumingId(null)
+    }
+  }
+
+  async function savePacing() {
+    setPacingSaving(true)
+    try {
+      const updated = await updateCampaignPacing(pacingForm)
+      setPacing(updated)
+      setPacingForm(updated.config)
+      setPacingOpen(false)
+      setCreatedMessage('Anti-ban pacing settings saved.')
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to update pacing settings')
+    } finally {
+      setPacingSaving(false)
+    }
+  }
 
   const selectedTemplateData = useMemo(() => templates.find(t => t.name === selectedTemplateName), [templates, selectedTemplateName])
   const recipientCount = audienceCounts[selectedAudience] ?? 0
@@ -119,12 +218,43 @@ export default function CampaignsPage() {
         <div className="campaign-stat-card"><div className="campaign-stat-top"><span>Failed</span><span className="campaign-icon-box"><AlertTriangle size={15} /></span></div><div className="campaign-stat-value">{stats.failed.toLocaleString('en-IN')}</div></div>
       </div>
 
+      {pacing && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            padding: '12px 16px',
+            marginBottom: 16,
+            borderRadius: 14,
+            background: '#3C3C3C',
+            border: '1px solid rgba(255,255,255,.08)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <ShieldCheck size={17} color="#4ade80" />
+            <span style={{ fontSize: 13, fontWeight: 700, color: '#ffffff' }}>Anti-Ban Pacing</span>
+            <span style={{ fontSize: 12, color: '#cbd5e1', background: 'rgba(255,255,255,.06)', padding: '3px 9px', borderRadius: 99 }}>
+              Today: <strong style={{ color: '#fff' }}>{pacing.sentToday}</strong> / {pacing.effectiveDailyCap} cap ({pacing.remainingToday} left)
+            </span>
+            <span style={{ fontSize: 12, color: pacing.config.warmUpMode ? '#fcd34d' : '#93c5fd', background: 'rgba(245,158,11,.12)', padding: '3px 9px', borderRadius: 99 }}>
+              {pacing.config.warmUpMode ? 'Warm-Up Mode On' : 'Standard Pacing'} · {(pacing.effectiveMinDelayMs / 1000).toFixed(1)}–{(pacing.effectiveMaxDelayMs / 1000).toFixed(1)}s delay
+            </span>
+          </div>
+          <button className="campaign-secondary-btn" onClick={() => setPacingOpen(true)}>
+            Configure Pacing
+          </button>
+        </div>
+      )}
+
       <section className="campaign-table-card">
         <div className="campaign-toolbar">
           <div className="campaign-search"><Search size={14} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search campaigns..." /></div>
           <DarkSelect value={status} onChange={v => setStatus(v as typeof status)} width={145}>
             <option value="All">All statuses</option>
-            {(['Draft', 'Running', 'Completed', 'Failed'] as CampaignStatus[]).map(s => <option key={s}>{s}</option>)}
+            {(['Draft', 'Running', 'Paused', 'Completed', 'Failed'] as CampaignStatus[]).map(s => <option key={s}>{s}</option>)}
           </DarkSelect>
           <DarkSelect value={audience} onChange={setAudience} width={175}>
             <option value="All">All audiences</option>
@@ -138,19 +268,46 @@ export default function CampaignsPage() {
             <div className="campaign-empty"><Loader2 size={16} /> Loading...</div>
           ) : (
             <table className="campaign-table">
-              <thead><tr>{['Campaign', 'Audience', 'Template', 'Recipients', 'Sent', 'Failed', 'Status', 'Created'].map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
+              <thead><tr>{['Campaign', 'Audience', 'Template', 'Recipients', 'Sent', 'Failed', 'Status', 'Created', 'Actions'].map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
               <tbody>
                 {campaigns.map(c => (
                   <tr key={c._id}>
-                    <td><div className="campaign-name">{c.name}</div></td>
+                    <td>
+                      <div className="campaign-name">{c.name}</div>
+                      {c.status === 'Paused' && c.pausedReason && (
+                        <div style={{ fontSize: 11, color: '#fcd34d', marginTop: 2 }}>{c.pausedReason}</div>
+                      )}
+                    </td>
                     <td>{c.audience}</td>
                     <td><span className="campaign-template">{c.template}</span></td>
                     <td>{c.recipients}</td><td>{c.sent}</td><td>{c.failed}</td>
                     <td><StatusBadge status={c.status} /></td>
                     <td className="campaign-date">{new Date(c.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <button
+                          className="campaign-secondary-btn"
+                          style={{ padding: '4px 9px', fontSize: 11.5 }}
+                          onClick={() => openAnalytics(c._id)}
+                          title="View Sent → Delivered → Read → Replied → Visit Booked Funnel"
+                        >
+                          <BarChart3 size={13} /> Funnel
+                        </button>
+                        {c.status === 'Paused' && (
+                          <button
+                            className="campaign-primary-btn"
+                            style={{ padding: '4px 9px', fontSize: 11.5 }}
+                            disabled={resumingId === c._id}
+                            onClick={() => handleResume(c._id)}
+                          >
+                            {resumingId === c._id ? <Loader2 size={12} /> : <Play size={12} />} Resume
+                          </button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
-                {campaigns.length === 0 && <tr><td colSpan={8} className="campaign-empty">No campaigns match your filters.</td></tr>}
+                {campaigns.length === 0 && <tr><td colSpan={9} className="campaign-empty">No campaigns match your filters.</td></tr>}
               </tbody>
             </table>
           )}
@@ -294,11 +451,130 @@ export default function CampaignsPage() {
             <div className="campaign-modal-body">
               <div className="campaign-confirm-icon"><Send size={19} /></div>
               <p>You are about to send <strong>{name}</strong> to <strong>{recipientCount.toLocaleString('en-IN')} contacts</strong>.</p>
-              <small>Messages are sent with a short delay between each to reduce spam-detection risk.</small>
+              <small>Messages are sent with anti-ban delay &amp; daily cap protection.</small>
             </div>
             <div className="campaign-modal-footer">
               <button className="campaign-secondary-btn" onClick={() => setConfirm(false)} disabled={sending}>Cancel</button>
               <button className="campaign-primary-btn" onClick={() => submitCampaign('send')} disabled={sending}>{sending ? <Loader2 size={14} /> : <Send size={14} />} Confirm Send</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {analyticsOpen && (
+        <div className="campaign-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setAnalyticsOpen(false) }}>
+          <div className="campaign-modal" style={{ maxWidth: 520 }}>
+            <div className="campaign-modal-header">
+              <div>
+                <div className="campaign-modal-title">Campaign Conversion Funnel</div>
+                <div className="campaign-modal-sub">{analyticsData?.name || 'Loading...'}</div>
+              </div>
+              <button className="campaign-close" onClick={() => setAnalyticsOpen(false)}><X size={15} /></button>
+            </div>
+            <div className="campaign-modal-body">
+              {analyticsLoading || !analyticsData ? (
+                <div style={{ padding: '24px 0', textAlign: 'center', color: '#94a3b8' }}>Loading funnel metrics...</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {analyticsData.pausedReason && (
+                    <div style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(245,158,11,.15)', color: '#fcd34d', fontSize: 12 }}>
+                      Paused: {analyticsData.pausedReason}
+                    </div>
+                  )}
+                  {[
+                    { label: 'Sent', count: analyticsData.funnel.sent, color: '#8b5cf6' },
+                    { label: 'Delivered', count: analyticsData.funnel.delivered, color: '#3b82f6' },
+                    { label: 'Read (WhatsApp ✓✓)', count: analyticsData.funnel.read, color: '#06b6d4' },
+                    { label: 'Replied', count: analyticsData.funnel.replied, color: '#f59e0b' },
+                    { label: 'Visit Booked', count: analyticsData.funnel.visitBooked, color: '#22c55e' },
+                  ].map(step => {
+                    const base = Math.max(analyticsData.funnel.totalRecipients, analyticsData.funnel.sent, 1)
+                    const pct = Math.min(100, Math.round((step.count / base) * 100))
+                    return (
+                      <div key={step.label}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 4 }}>
+                          <span style={{ color: '#e2e8f0', fontWeight: 600 }}>{step.label}</span>
+                          <span style={{ color: '#fff', fontWeight: 700 }}>{step.count} ({pct}%)</span>
+                        </div>
+                        <div style={{ height: 8, borderRadius: 99, background: 'rgba(255,255,255,.08)', overflow: 'hidden' }}>
+                          <div style={{ width: `${pct}%`, height: '100%', background: step.color, borderRadius: 99, transition: 'width .25s ease' }} />
+                        </div>
+                      </div>
+                    )
+                  })}
+                  <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 4 }}>
+                    Total Recipients: {analyticsData.funnel.totalRecipients} · Failed: {analyticsData.funnel.failed}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="campaign-modal-footer">
+              <button className="campaign-secondary-btn" onClick={() => setAnalyticsOpen(false)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pacingOpen && (
+        <div className="campaign-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setPacingOpen(false) }}>
+          <div className="campaign-modal" style={{ maxWidth: 460 }}>
+            <div className="campaign-modal-header">
+              <div>
+                <div className="campaign-modal-title">Anti-Ban Pacing Controls</div>
+                <div className="campaign-modal-sub">Protect your WhatsApp number from spam flags</div>
+              </div>
+              <button className="campaign-close" onClick={() => setPacingOpen(false)}><X size={15} /></button>
+            </div>
+            <div className="campaign-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div>
+                <label>Daily Sending Cap (messages/day)</label>
+                <input
+                  type="number"
+                  min={10}
+                  max={2000}
+                  className="campaign-control"
+                  value={pacingForm.dailyCap}
+                  onChange={e => setPacingForm(f => ({ ...f, dailyCap: Number(e.target.value) || 150 }))}
+                />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label>Min Delay (ms)</label>
+                  <input
+                    type="number"
+                    min={1500}
+                    max={60000}
+                    className="campaign-control"
+                    value={pacingForm.minDelayMs}
+                    onChange={e => setPacingForm(f => ({ ...f, minDelayMs: Number(e.target.value) || 4000 }))}
+                  />
+                </div>
+                <div>
+                  <label>Max Delay (ms)</label>
+                  <input
+                    type="number"
+                    min={2000}
+                    max={90000}
+                    className="campaign-control"
+                    value={pacingForm.maxDelayMs}
+                    onChange={e => setPacingForm(f => ({ ...f, maxDelayMs: Number(e.target.value) || 9000 }))}
+                  />
+                </div>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13, color: '#e2e8f0' }}>
+                <input
+                  type="checkbox"
+                  checked={pacingForm.warmUpMode}
+                  onChange={e => setPacingForm(f => ({ ...f, warmUpMode: e.target.checked }))}
+                />
+                Enable Warm-Up Mode (50% daily cap &amp; slower delays for new numbers)
+              </label>
+            </div>
+            <div className="campaign-modal-footer">
+              <button className="campaign-secondary-btn" onClick={() => setPacingOpen(false)} disabled={pacingSaving}>Cancel</button>
+              <button className="campaign-primary-btn" onClick={savePacing} disabled={pacingSaving}>
+                {pacingSaving ? <Loader2 size={14} /> : <ShieldCheck size={14} />} Save Pacing
+              </button>
             </div>
           </div>
         </div>

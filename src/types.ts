@@ -41,12 +41,16 @@ export interface Lead {
   source: LeadSource
   status: LeadStatus
   interestLevel?: InterestLevel
+  leadScore?: number
+  scoreFactors?: string[]
 
   note: string | null   // mapped from message
   message?: string      // raw from backend
 
   assigned_to: string | null  // not in backend yet, kept for UI compatibility
   assigned_by: string | null   
+  assignedAt?: string | null
+  firstResponseAt?: string | null
   // Follow-up (flattened for UI convenience)
   followup_date: string | null    // mapped from followUp.date
   followup_note: string | null    // mapped from followUp.message
@@ -95,6 +99,7 @@ export interface LeadFilters {
   source: LeadSource | ''
   interest?: 'hot' | 'warm' | 'cold' | ''
   followup?: FollowUpFilter
+  sortBy?: 'recent' | 'score'
   dateFrom: string
   dateTo: string
 }

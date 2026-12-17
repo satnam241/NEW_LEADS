@@ -154,7 +154,11 @@ export function mapLead(raw: any): Lead {
 
     assigned_to: raw.assignedTo ?? null,   // pehle wala
     assigned_by: raw.assignedBy ?? null, 
+    assignedAt: raw.assignedAt ?? null,
+    firstResponseAt: raw.firstResponseAt ?? null,
     interestLevel: raw.interestLevel ?? null,
+    leadScore: typeof raw.leadScore === 'number' ? raw.leadScore : 0,
+    scoreFactors: Array.isArray(raw.scoreFactors) ? raw.scoreFactors : [],
 
     followup_date,
     followup_note: followUpRaw?.message ?? null,
@@ -771,6 +775,7 @@ export async function fetchLeads(
   if (filters.dateTo?.trim())   params.set('dateTo',   filters.dateTo.trim())
   if (filters.interest?.trim()) params.set('interest', filters.interest.trim().toLowerCase())
   if (filters.followup?.trim()) params.set('followupFilter', filters.followup.trim().toLowerCase())
+  if (filters.sortBy === 'score') params.set('sortBy', 'score')
 
   const res = await fetch(`${API_BASE}/admin/leads?${params.toString()}`, {
     headers: authHeaders(),
@@ -866,7 +871,29 @@ export async function resetPasswordWithToken(
 }
 
 
-export interface Assignee { _id: string; name: string }
+export interface Assignee {
+  _id: string
+  name: string
+  isActive?: boolean
+  projectIds?: string[]
+  minBudgetLakhs?: number | null
+  maxBudgetLakhs?: number | null
+}
+
+export interface AgentPerformanceRow {
+  name: string
+  isActive: boolean
+  totalAssigned: number
+  contacted: number
+  interested: number
+  visitors: number
+  closed: number
+  lost: number
+  hotLeads: number
+  conversionRate: number
+  avgResponseMinutes: number | null
+  avgLeadScore: number
+}
 
 export async function fetchAssignees(): Promise<Assignee[]> {
   const res = await fetch(`${API_BASE}/assignees`, { headers: authHeaders() })
@@ -884,6 +911,25 @@ export async function createAssignee(name: string): Promise<Assignee> {
   if (!res.ok) throw new Error('Failed to save name')
   const data = await res.json()
   return data.data
+}
+
+export async function updateAssigneeRules(
+  id: string,
+  payload: Partial<Pick<Assignee, 'isActive' | 'projectIds' | 'minBudgetLakhs' | 'maxBudgetLakhs'>>
+): Promise<Assignee> {
+  const res = await fetch(`${API_BASE}/assignees/${id}`, {
+    method: 'PATCH',
+    headers: authHeaders(),
+    body: JSON.stringify(payload),
+  })
+  const data = await handleResponse<{ success: boolean; data: Assignee }>(res)
+  return data.data
+}
+
+export async function fetchAgentPerformance(): Promise<AgentPerformanceRow[]> {
+  const res = await fetch(`${API_BASE}/assignees/performance`, { headers: authHeaders() })
+  const data = await handleResponse<{ success: boolean; data: AgentPerformanceRow[] }>(res)
+  return data.data ?? []
 }
 
 
@@ -988,7 +1034,7 @@ export async function deleteTemplate(id: string): Promise<{ message: string }> {
   return handleResponse<{ message: string }>(res)
 }
 
-export type CampaignStatus = 'Draft' | 'Running' | 'Completed' | 'Failed'
+export type CampaignStatus = 'Draft' | 'Running' | 'Paused' | 'Completed' | 'Failed'
 
 export interface Campaign {
   _id: string
@@ -999,8 +1045,43 @@ export interface Campaign {
   sent: number
   failed: number
   status: CampaignStatus
+  pausedReason?: string | null
   recipientStatuses: { leadId: string; name: string; phone: string; status: string; error?: string }[]
   createdAt: string
+}
+
+export interface CampaignPacingConfig {
+  dailyCap: number
+  minDelayMs: number
+  maxDelayMs: number
+  warmUpMode: boolean
+}
+
+export interface CampaignPacingStatus {
+  config: CampaignPacingConfig
+  sentToday: number
+  effectiveDailyCap: number
+  effectiveMinDelayMs: number
+  effectiveMaxDelayMs: number
+  remainingToday: number
+}
+
+export interface CampaignFunnel {
+  totalRecipients: number
+  sent: number
+  delivered: number
+  read: number
+  replied: number
+  visitBooked: number
+  failed: number
+}
+
+export interface CampaignAnalytics {
+  campaignId: string
+  name: string
+  status: CampaignStatus
+  pausedReason: string | null
+  funnel: CampaignFunnel
 }
 
 export async function fetchCampaigns(params: { search?: string; status?: string; audience?: string } = {}): Promise<Campaign[]> {
@@ -1034,6 +1115,35 @@ export async function createCampaign(payload: {
     body: JSON.stringify(payload),
   })
   return handleResponse<Campaign>(res)
+}
+
+export async function fetchCampaignPacing(): Promise<CampaignPacingStatus> {
+  const res = await fetch(`${API_BASE}/campaigns/pacing`, { headers: authHeaders() })
+  return handleResponse<CampaignPacingStatus>(res)
+}
+
+export async function updateCampaignPacing(
+  payload: Partial<CampaignPacingConfig>
+): Promise<CampaignPacingStatus> {
+  const res = await fetch(`${API_BASE}/campaigns/pacing`, {
+    method: 'PUT',
+    headers: authHeaders(),
+    body: JSON.stringify(payload),
+  })
+  return handleResponse<CampaignPacingStatus>(res)
+}
+
+export async function fetchCampaignAnalytics(id: string): Promise<CampaignAnalytics> {
+  const res = await fetch(`${API_BASE}/campaigns/${id}/analytics`, { headers: authHeaders() })
+  return handleResponse<CampaignAnalytics>(res)
+}
+
+export async function resumeCampaign(id: string): Promise<{ success: boolean; campaign: Campaign }> {
+  const res = await fetch(`${API_BASE}/campaigns/${id}/resume`, {
+    method: 'POST',
+    headers: authHeaders(),
+  })
+  return handleResponse<{ success: boolean; campaign: Campaign }>(res)
 }
 
 // ─── Lead Interest (Hot / Warm / Cold) ─────────────────────────────────────

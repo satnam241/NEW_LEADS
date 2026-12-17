@@ -246,10 +246,38 @@ function LeadsTable({ leads, isLoading, onEdit, onDelete, onFollowUp, onStatusCh
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                           <Avatar name={displayName} size={32} />
                           <div style={{ minWidth: 0 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                               <p style={{ fontWeight: 600, color: '#ffffff', fontSize: 13.5, margin: 0 }}>
                                 {displayName}
                               </p>
+                              {typeof lead.leadScore === 'number' && lead.leadScore > 0 && (() => {
+                                const sc = lead.leadScore;
+                                const isHigh = sc >= 70;
+                                const isMid = sc >= 40 && sc < 70;
+                                const bg = isHigh ? 'rgba(239,68,68,0.18)' : isMid ? 'rgba(245,158,11,0.18)' : 'rgba(96,165,250,0.15)';
+                                const color = isHigh ? '#fca5a5' : isMid ? '#fcd34d' : '#93c5fd';
+                                const border = isHigh ? '1px solid rgba(239,68,68,0.35)' : isMid ? '1px solid rgba(245,158,11,0.35)' : '1px solid rgba(96,165,250,0.3)';
+                                const tip = (lead.scoreFactors && lead.scoreFactors.length > 0)
+                                  ? `Lead Score ${sc}/100\n• ${lead.scoreFactors.join('\n• ')}`
+                                  : `Lead Score ${sc}/100`;
+                                return (
+                                  <span
+                                    title={tip}
+                                    style={{
+                                      fontSize: 10,
+                                      fontWeight: 700,
+                                      padding: '1px 6px',
+                                      borderRadius: 99,
+                                      background: bg,
+                                      color,
+                                      border,
+                                      cursor: 'help',
+                                    }}
+                                  >
+                                    {isHigh ? '🔥' : isMid ? '⚡' : '❄️'} {sc}
+                                  </span>
+                                );
+                              })()}
                               {lead.interestLevel && (
                                 <span
                                   style={{

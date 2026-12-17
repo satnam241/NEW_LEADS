@@ -11,7 +11,12 @@ import {
   Eye,
   Target,
   BarChart2,
+  Award,
+  Flame,
+  Clock,
 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { fetchAgentPerformance, fetchLeads } from "@/lib/api";
 import {
   BarChart,
   Bar,
@@ -107,6 +112,28 @@ export default function ReportsPage() {
   const { data: report } = useDailyReport(date);
   const { data: stats } = useStats();
   const { data: todayFU = [] } = useFollowups("today");
+  const { data: agentPerf = [] } = useQuery({
+    queryKey: ["agent-performance"],
+    queryFn: fetchAgentPerformance,
+    staleTime: 30_000,
+  });
+  const { data: topScoreData } = useQuery({
+    queryKey: ["top-score-leads"],
+    queryFn: () =>
+      fetchLeads(
+        {
+          search: "",
+          status: "",
+          source: "",
+          dateFrom: "",
+          dateTo: "",
+          sortBy: "score",
+        },
+        1
+      ),
+    staleTime: 30_000,
+  });
+  const topScoredLeads = (topScoreData?.data ?? []).filter((l) => (l.leadScore ?? 0) > 0).slice(0, 8);
 
   const newLeads = report?.newLeads ?? [];
   const updatedLeads = report?.updatedLeads ?? [];
@@ -846,6 +873,186 @@ color:"#ffffff"
               </span>
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* AGENT PERFORMANCE + TOP SCORED LEADS */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: isMobile ? "1fr" : "1.35fr 1fr",
+          gap: 14,
+        }}
+      >
+        {/* Agent Performance Table */}
+        <div
+          className="card"
+          style={{
+            padding: isMobile ? 14 : 18,
+            background: "#3C3C3C",
+            borderRadius: 16,
+            border: "1px solid rgba(255,255,255,.08)",
+            boxShadow: "0 10px 30px rgba(0,0,0,.18)",
+            overflowX: "auto",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+              <Award size={15} color="#a855f7" />
+              <h3 style={{ fontSize: 14, fontWeight: 700, color: "#ffffff", margin: 0 }}>
+                Agent Performance &amp; Conversion
+              </h3>
+            </div>
+            <span style={{ fontSize: 11, color: "#94a3b8" }}>Round-Robin Active Team</span>
+          </div>
+
+          {agentPerf.length === 0 ? (
+            <p style={{ fontSize: 12.5, color: "#94a3b8", padding: "18px 0" }}>
+              No assigned agents yet. Assign leads or let auto round-robin assign incoming leads.
+            </p>
+          ) : (
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, textAlign: "left" }}>
+              <thead>
+                <tr style={{ borderBottom: "1px solid rgba(255,255,255,.08)", color: "#94a3b8" }}>
+                  <th style={{ padding: "8px 6px" }}>Agent</th>
+                  <th style={{ padding: "8px 6px" }}>Assigned</th>
+                  <th style={{ padding: "8px 6px" }}>Visitors</th>
+                  <th style={{ padding: "8px 6px" }}>Closed</th>
+                  <th style={{ padding: "8px 6px" }}>Conv %</th>
+                  <th style={{ padding: "8px 6px" }}>Avg Response</th>
+                  <th style={{ padding: "8px 6px" }}>Avg Score</th>
+                </tr>
+              </thead>
+              <tbody>
+                {agentPerf.map((a) => {
+                  const respLabel =
+                    a.avgResponseMinutes == null
+                      ? "—"
+                      : a.avgResponseMinutes < 60
+                      ? `${a.avgResponseMinutes}m`
+                      : `${Math.floor(a.avgResponseMinutes / 60)}h ${a.avgResponseMinutes % 60}m`;
+                  return (
+                    <tr key={a.name} style={{ borderBottom: "1px solid rgba(255,255,255,.05)" }}>
+                      <td style={{ padding: "9px 6px", fontWeight: 600, color: "#f8fafc" }}>
+                        <span
+                          style={{
+                            display: "inline-block",
+                            width: 7,
+                            height: 7,
+                            borderRadius: "50%",
+                            background: a.isActive ? "#22c55e" : "#64748b",
+                            marginRight: 7,
+                          }}
+                          title={a.isActive ? "Active in Round-Robin" : "Paused"}
+                        />
+                        {a.name}
+                      </td>
+                      <td style={{ padding: "9px 6px", color: "#cbd5e1" }}>{a.totalAssigned}</td>
+                      <td style={{ padding: "9px 6px", color: "#38bdf8" }}>{a.visitors}</td>
+                      <td style={{ padding: "9px 6px", color: "#4ade80", fontWeight: 700 }}>{a.closed}</td>
+                      <td style={{ padding: "9px 6px" }}>
+                        <span
+                          style={{
+                            padding: "2px 7px",
+                            borderRadius: 99,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            background: a.conversionRate >= 15 ? "rgba(34,197,94,.16)" : "rgba(148,163,184,.14)",
+                            color: a.conversionRate >= 15 ? "#86efac" : "#cbd5e1",
+                          }}
+                        >
+                          {a.conversionRate}%
+                        </span>
+                      </td>
+                      <td style={{ padding: "9px 6px", color: "#cbd5e1" }}>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                          <Clock size={11} color="#94a3b8" /> {respLabel}
+                        </span>
+                      </td>
+                      <td style={{ padding: "9px 6px", color: "#fcd34d", fontWeight: 700 }}>
+                        {a.avgLeadScore}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        {/* High-Score Leads Priority Card */}
+        <div
+          className="card"
+          style={{
+            padding: isMobile ? 14 : 18,
+            background: "#3C3C3C",
+            borderRadius: 16,
+            border: "1px solid rgba(255,255,255,.08)",
+            boxShadow: "0 10px 30px rgba(0,0,0,.18)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+              <Flame size={15} color="#f97316" />
+              <h3 style={{ fontSize: 14, fontWeight: 700, color: "#ffffff", margin: 0 }}>
+                Smart Priority Leads (Score)
+              </h3>
+            </div>
+            <span style={{ fontSize: 11, color: "#94a3b8" }}>0–100</span>
+          </div>
+
+          {topScoredLeads.length === 0 ? (
+            <p style={{ fontSize: 12.5, color: "#94a3b8", padding: "18px 0" }}>
+              Lead scores appear as leads interact or get updated.
+            </p>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {topScoredLeads.map((l) => {
+                const sc = l.leadScore ?? 0;
+                const isHigh = sc >= 70;
+                return (
+                  <div
+                    key={l.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 10,
+                      padding: "8px 10px",
+                      borderRadius: 10,
+                      background: "rgba(255,255,255,.04)",
+                      border: "1px solid rgba(255,255,255,.06)",
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 600, color: "#ffffff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {l.name}
+                      </div>
+                      <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {l.assigned_to ? `${l.assigned_to} · ` : ""}
+                        {(l.scoreFactors && l.scoreFactors.slice(0, 2).join(", ")) || l.status}
+                      </div>
+                    </div>
+                    <span
+                      title={(l.scoreFactors ?? []).join(" · ")}
+                      style={{
+                        flexShrink: 0,
+                        fontSize: 11.5,
+                        fontWeight: 800,
+                        padding: "3px 9px",
+                        borderRadius: 99,
+                        background: isHigh ? "rgba(239,68,68,.18)" : "rgba(245,158,11,.18)",
+                        color: isHigh ? "#fca5a5" : "#fcd34d",
+                        border: isHigh ? "1px solid rgba(239,68,68,.35)" : "1px solid rgba(245,158,11,.35)",
+                      }}
+                    >
+                      {isHigh ? "🔥" : "⚡"} {sc}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
