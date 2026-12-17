@@ -1,4 +1,4 @@
-# NEW_LEADS (LeadFlow CRM v2) — Frontend Application
+# NEW_LEADS (Leads CRM) — Frontend Application
 
 A **React 18 + TypeScript + Vite + TanStack Query** multi-tenant CRM & AI WhatsApp Lead Automation web application built to pair with `LEAD-BACKEND`. Features real-time **Socket.IO** updates, closed-tab **Web Push notifications**, **Dynamic Lead Scoring (0–100)**, **Round-Robin Agent Performance analytics**, **WhatsApp Baileys QR pairing**, **Project AI Knowledge Base + PDF brochure previews**, and **Campaign Funnel & Anti-Ban Pacing controls**.
 
@@ -169,10 +169,6 @@ Create a `.env` file in the root of `NEW_LEADS`:
 # Required: Backend API base URL (including /api prefix if routes are mounted under /api)
 VITE_API_URL1=https://api.sharesampatti.com/api
 
-# Optional (only if using Supabase client features in src/lib/supabase.ts)
-VITE_SUPABASE_URL=
-VITE_SUPABASE_ANON_KEY=
-```
 
 > **Note on Socket.IO origin:** `src/lib/realtime.ts` automatically extracts `.origin` from `VITE_API_URL1` (e.g., `https://api.sharesampatti.com`) so WebSockets connect to the server root cleanly.
 
