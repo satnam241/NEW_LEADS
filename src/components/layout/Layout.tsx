@@ -29,8 +29,8 @@ const NAV = [
   { to: '/projects',            icon: Building2,       label: 'Projects & AI' },
   { to: '/LeadInterestdetails', icon: Flame,           label: 'LeadInterestdetails'  },
   { to: '/whatsapp-connect',    icon: QrCode,          label: 'WhatsApp Connect' },
-  { to: '/settings',            icon: Settings,        label: 'Settings & Integrations' },
-  { to: '/saas-admin',          icon: Crown,           label: 'Plans & Users' },
+  // { to: '/settings',            icon: Settings,        label: 'Settings & Integrations' },
+  // { to: '/saas-admin',          icon: Crown,           label: 'Plans & Users' },
 ]
 
 // ─── Types ─────────────────────────────────────────────────────
@@ -568,7 +568,7 @@ function Navbar({ onMenuClick }: { onMenuClick: () => void }) {
       {/* Right */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
 
-        {/* Plans & Users Quick Access */}
+        {/* Plans & Users Quick Access (temporarily commented out)
         <button
           onClick={() => { window.location.href = '/saas-admin' }}
           style={{
@@ -585,6 +585,7 @@ function Navbar({ onMenuClick }: { onMenuClick: () => void }) {
           <Crown size={14} color="#facc15" />
           <span className="cal-label">Plans & Users</span>
         </button>
+        */}
 
         {/* Google Calendar — mobile pe sirf icon show karo */}
         {!checking && (

@@ -6,6 +6,7 @@ import {
   Image, Video, Map, FileText, Upload, Eye, RotateCcw
 } from 'lucide-react'
 import {
+  API_BASE,
   fetchProjects, createProject, updateProject, deleteProject,
   fetchFbForms, syncFbForms, mapFbForm, fetchAiHealth,
   fetchLearnedQuestions, approveLearnedQuestion, rejectLearnedQuestion,
@@ -16,6 +17,89 @@ import {
   type SharesampattiSyncStats
 } from '../lib/api'
 import type { Project, FbForm, UnitType, ProjectFAQ, AiHealthResponse, LearnedQuestion, FlowOption } from '../types'
+
+function PdfViewerFrame({ url, title, height }: { url: string; title: string; height: number | string }) {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    let objectUrl: string | null = null
+
+    async function loadPdf() {
+      setLoading(true)
+      setLoadError(false)
+      setBlobUrl(null)
+
+      try {
+        const token = localStorage.getItem('token') || ''
+        const proxyUrl = `${API_BASE}/projects/pdf-preview?url=${encodeURIComponent(url)}`
+        let res = await fetch(proxyUrl, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        })
+
+        if (!res.ok) {
+          res = await fetch(url)
+        }
+        if (!res.ok) throw new Error('Failed to fetch PDF')
+
+        const buffer = await res.arrayBuffer()
+        const pdfBlob = new Blob([buffer], { type: 'application/pdf' })
+        objectUrl = URL.createObjectURL(pdfBlob)
+        if (active) {
+          setBlobUrl(objectUrl)
+        } else {
+          URL.revokeObjectURL(objectUrl)
+        }
+      } catch {
+        if (active) setLoadError(true)
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    if (url) loadPdf()
+    return () => {
+      active = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [url])
+
+  if (loading) {
+    return (
+      <div style={{ width: '100%', height, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', gap: 10 }}>
+        <RefreshCw size={22} style={{ animation: 'spin 1s linear infinite' }} />
+        <span style={{ fontSize: 12 }}>Loading PDF preview...</span>
+      </div>
+    )
+  }
+
+  if (loadError || !blobUrl) {
+    return (
+      <div style={{ width: '100%', height, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', gap: 10, padding: 20, textAlign: 'center' }}>
+        <FileText size={28} style={{ color: '#f59e0b' }} />
+        <div style={{ fontSize: 12.5 }}>Inline preview blocked by browser or source.</div>
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{ padding: '7px 14px', borderRadius: 8, background: '#2563eb', color: '#fff', textDecoration: 'none', fontSize: 12, fontWeight: 600 }}
+        >
+          Open PDF in New Tab
+        </a>
+      </div>
+    )
+  }
+
+  return (
+    <iframe
+      src={blobUrl}
+      title={title}
+      style={{ width: '100%', height, border: 'none', background: '#fff' }}
+    />
+  )
+}
 
 /**
  * Robust media URL resolver:
@@ -3253,10 +3337,10 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
 
                       {/* Embedded PDF Viewer */}
                       <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.1)', height: 360, background: '#18181b' }}>
-                        <iframe
-                          src={resolveMediaUrl(selectedMediaProject.brochure)}
+                        <PdfViewerFrame
+                          url={resolveMediaUrl(selectedMediaProject.brochure)}
                           title="Brochure PDF Preview"
-                          style={{ width: '100%', height: '100%', border: 'none' }}
+                          height={360}
                         />
                       </div>
                     </div>
@@ -3385,10 +3469,10 @@ python3 scripts/auto_train_sharesampatti.py --daemon`}
                 </video>
               )}
               {mediaPreview.type === 'pdf' && (
-                <iframe
-                  src={mediaPreview.url}
+                <PdfViewerFrame
+                  url={mediaPreview.url}
                   title={mediaPreview.title}
-                  style={{ width: '100%', height: '75vh', border: 'none', background: '#fff' }}
+                  height="75vh"
                 />
               )}
             </div>

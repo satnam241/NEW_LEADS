@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle2, Loader2, QrCode, AlertTriangle, RefreshCw } from 'lucide-react'
 import { fetchBaileysStatus, resetBaileysSession, type BaileysStatus } from '../lib/api'
+import { createRealtimeSocket } from '../lib/realtime'
 
 export default function WhatsAppConnectPage() {
   const [status, setStatus] = useState<BaileysStatus | null>(null)
@@ -34,15 +35,33 @@ export default function WhatsAppConnectPage() {
 
     poll()
     const interval = setInterval(poll, 3000) // QR codes expire every ~20-60s, so poll often
-    return () => { cancelled = true; clearInterval(interval) }
+
+    const token = localStorage.getItem('token') ?? ''
+    const socket = token ? createRealtimeSocket(token) : null
+    if (socket) {
+      socket.on('wa:status', (payload: BaileysStatus) => {
+        if (!cancelled && payload) {
+          setStatus(payload)
+          setError('')
+        }
+      })
+    }
+
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+      socket?.disconnect()
+    }
   }, [])
 
   async function handleReset() {
     if (!confirm('Generate a fresh WhatsApp QR code?')) return
     setResetting(true)
+    setError('')
+    setStatus({ status: 'connecting', qr: null })
     try {
       await resetBaileysSession()
-      await checkStatus()
+      setTimeout(() => { checkStatus() }, 800)
     } catch (err: any) {
       setError(err.message || 'Failed to reset WhatsApp session')
     } finally {
