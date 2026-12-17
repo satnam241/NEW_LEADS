@@ -1,11 +1,21 @@
 // src/layouts/AppLayout.tsx
 import {
-  LayoutDashboard, FileText, Bell, BarChart2,
+  LayoutDashboard, FileText, Bell, BellRing, BarChart2,
   LogOut, X, Menu, CalendarCheck, CalendarPlus,
-  AlertCircle, Clock, Calendar, ChevronRight,MessageSquare,LayoutTemplate,Flame,Send,Kanban,QrCode,Building2
+  AlertCircle, Clock, Calendar, ChevronRight,MessageSquare,LayoutTemplate,Flame,Send,Kanban,QrCode,Building2,Settings,Crown
 } from 'lucide-react'
 import { useState, useEffect, useRef } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import toast from 'react-hot-toast'
 import { API_BASE } from '@/lib/api'
+import {
+  createRealtimeSocket,
+  isWebPushSupported,
+  subscribeDeviceToWebPush,
+  syncExistingPushSubscription,
+  triggerTestRealtimeNotification,
+  type RealtimeAlertPayload,
+} from '@/lib/realtime'
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom'
 
 const NAV = [
@@ -18,7 +28,9 @@ const NAV = [
   { to: '/campaigns',           icon: Send,            label: 'Campaigns'  },
   { to: '/projects',            icon: Building2,       label: 'Projects & AI' },
   { to: '/LeadInterestdetails', icon: Flame,           label: 'LeadInterestdetails'  },
-  { to: '/whatsapp-connect',    icon: QrCode,          label: 'whatsappconnect'  },
+  { to: '/whatsapp-connect',    icon: QrCode,          label: 'WhatsApp Connect' },
+  { to: '/settings',            icon: Settings,        label: 'Settings & Integrations' },
+  { to: '/saas-admin',          icon: Crown,           label: 'Plans & Users' },
 ]
 
 // ─── Types ─────────────────────────────────────────────────────
@@ -38,6 +50,7 @@ interface Notification {
 function useNotifications() {
   const [notifications, setNotifications] = useState<Notification[]>([])
   const [loading, setLoading]             = useState(false)
+  const queryClient                       = useQueryClient()
 
   const fetch_ = async () => {
     try {
@@ -61,8 +74,36 @@ function useNotifications() {
 
   useEffect(() => {
     fetch_()
+    syncExistingPushSubscription()
     const interval = setInterval(fetch_, 60_000)
-    return () => clearInterval(interval)
+
+    const token = localStorage.getItem('token') ?? ''
+    if (!token) return () => clearInterval(interval)
+
+    const socket = createRealtimeSocket(token)
+
+    socket.on('notification:new', (alert: RealtimeAlertPayload) => {
+      toast(`${alert.title}\n${alert.body}`, {
+        duration: 6000,
+        icon: alert.priority === 'critical' ? '🚨' : '🔔',
+      })
+      fetch_()
+      queryClient.invalidateQueries({ queryKey: ['leads'] })
+      queryClient.invalidateQueries({ queryKey: ['followups'] })
+    })
+
+    socket.on('campaign:progress', () => {
+      queryClient.invalidateQueries({ queryKey: ['campaigns'] })
+    })
+
+    socket.on('wa:status', () => {
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-status'] })
+    })
+
+    return () => {
+      clearInterval(interval)
+      socket.disconnect()
+    }
   }, [])
 
   return { notifications, loading, refetch: fetch_ }
@@ -70,7 +111,7 @@ function useNotifications() {
 
 // ─── Admin Profile Hook ────────────────────────────────────────
 function useAdminProfile() {
-  const [admin, setAdmin] = useState<{ name: string; email: string } | null>(null)
+  const [admin, setAdmin] = useState<{ name: string; email: string; role?: string } | null>(null)
 
   useEffect(() => {
     const load = async () => {
@@ -81,7 +122,13 @@ function useAdminProfile() {
         })
         if (!res.ok) return
         const data = await res.json()
-        setAdmin({ name: data.name ?? 'Admin', email: data.email ?? '' })
+        setAdmin({ name: data.name ?? 'Admin', email: data.email ?? '', role: data.role })
+
+        // Synchronize user session state in localStorage
+        const storedStr = localStorage.getItem('user')
+        const stored = storedStr ? JSON.parse(storedStr) : {}
+        localStorage.setItem('user', JSON.stringify({ ...stored, ...data }))
+        localStorage.setItem('adminName', data.name ?? 'Admin')
       } catch { /* ignore */ }
     }
     load()
@@ -99,6 +146,26 @@ function NotificationPanel({
   onClose: () => void
 }) {
   const navigate = useNavigate()
+  const [pushPerm, setPushPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    isWebPushSupported() ? Notification.permission : 'unsupported'
+  )
+  const [subscribing, setSubscribing] = useState(false)
+
+  const handleEnablePush = async () => {
+    setSubscribing(true)
+    try {
+      const result = await subscribeDeviceToWebPush()
+      if (result.ok) {
+        setPushPerm('granted')
+        toast.success('Device Push Alerts enabled! You will get alerts even when the site is closed.')
+      } else {
+        setPushPerm(isWebPushSupported() ? Notification.permission : 'unsupported')
+        toast.error(result.reason || 'Could not enable push alerts')
+      }
+    } finally {
+      setSubscribing(false)
+    }
+  }
 
   const priorityConfig = {
     critical: { color: '#ef4444', bg: 'rgba(239,68,68,0.10)',  icon: AlertCircle, label: 'Overdue'   },
@@ -148,12 +215,49 @@ function NotificationPanel({
             {notifications.length} follow-up alert{notifications.length !== 1 ? 's' : ''}
           </p>
         </div>
-        <button
-          onClick={onClose}
-          style={{ background: 'rgba(255,255,255,0.08)', border: 'none', borderRadius: 8, padding: 6, cursor: 'pointer', color: '#9ca3b8', display: 'flex' }}
-        >
-          <X size={14} />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {pushPerm !== 'unsupported' && (
+            pushPerm === 'granted' ? (
+              <button
+                onClick={async () => {
+                  const ok = await triggerTestRealtimeNotification()
+                  if (ok) toast.success('Test alert sent to this device!')
+                }}
+                title="Device Push Alerts Active — Click to test"
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 4,
+                  background: 'rgba(34,197,94,0.15)', border: '1px solid rgba(34,197,94,0.35)',
+                  borderRadius: 7, padding: '4px 8px', cursor: 'pointer',
+                  color: '#4ade80', fontSize: 10.5, fontWeight: 600, fontFamily: 'inherit',
+                }}
+              >
+                <BellRing size={11} />
+                Push On
+              </button>
+            ) : (
+              <button
+                onClick={handleEnablePush}
+                disabled={subscribing}
+                title="Enable real-time notifications even when site is closed"
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 4,
+                  background: 'rgba(76,111,245,0.2)', border: '1px solid rgba(76,111,245,0.45)',
+                  borderRadius: 7, padding: '4px 8px', cursor: 'pointer',
+                  color: '#93c5fd', fontSize: 10.5, fontWeight: 600, fontFamily: 'inherit',
+                }}
+              >
+                <BellRing size={11} />
+                {subscribing ? 'Enabling...' : 'Enable Push'}
+              </button>
+            )
+          )}
+          <button
+            onClick={onClose}
+            style={{ background: 'rgba(255,255,255,0.08)', border: 'none', borderRadius: 8, padding: 6, cursor: 'pointer', color: '#9ca3b8', display: 'flex' }}
+          >
+            <X size={14} />
+          </button>
+        </div>
       </div>
 
       {/* Body */}
@@ -262,21 +366,37 @@ function NotificationPanel({
 function SidebarContent({ onClose }: { onClose?: () => void }) {
   const loc = useLocation()
   const nav = useNavigate()
+  let isTeamMember = false;
+  try {
+    const userStr = localStorage.getItem('user');
+    if (userStr) {
+      const u = JSON.parse(userStr);
+      if (u.role === 'team_member') isTeamMember = true;
+    }
+  } catch {}
+
+  const navItems = isTeamMember
+    ? NAV.filter(item => item.to !== '/saas-admin')
+    : NAV;
 
   return (
-    <div style={{
-      background: '#3C3C3C',
-      width: 282,
-      
-      height: 300,
-      padding: '14px 10px',
-      position: 'relative',
-      borderRight: '1px solid rgba(255,255,255,0.06)',
-      display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
-      borderBottomRightRadius: '24px',
-      boxShadow: '10px 25px 35px rgba(0,0,0,0.35)',
-      letterSpacing: '0.5px',
-    }}>
+    <div
+      className="sidebar-scroll"
+      style={{
+        background: '#3C3C3C',
+        width: 282,
+        height: 300,
+        overflowY: 'auto',
+        overflowX: 'hidden',
+        padding: '14px 10px',
+        position: 'relative',
+        borderRight: '1px solid rgba(255,255,255,0.06)',
+        display: 'flex', flexDirection: 'column',
+        borderBottomRightRadius: '24px',
+        boxShadow: '10px 25px 35px rgba(0,0,0,0.35)',
+        letterSpacing: '0.5px',
+      }}
+    >
       {onClose && (
         <button onClick={onClose} style={{
           position: 'absolute', top: 12, right: 12,
@@ -290,9 +410,9 @@ function SidebarContent({ onClose }: { onClose?: () => void }) {
       <nav style={{
         flex: 1, display: 'flex', flexDirection: 'column',
         padding: '12px 6px', overflowY: 'auto', overflowX: 'hidden',
-        margin: '20px 0 0 0', justifyContent: 'space-around',
+        margin: '20px 0 0 0', gap: '8px',
       }}>
-        {NAV.map(({ to, icon: Icon, label }) => {
+        {navItems.map(({ to, icon: Icon, label }) => {
           const active = loc.pathname === to || loc.pathname.startsWith(to)
           return (
             <NavLink
@@ -315,7 +435,15 @@ function SidebarContent({ onClose }: { onClose?: () => void }) {
         })}
 
         <button
-          onClick={() => nav('/login', { replace: true })}
+          onClick={() => {
+            localStorage.removeItem('token')
+            localStorage.removeItem('user')
+            localStorage.removeItem('tenant')
+            localStorage.removeItem('adminName')
+            localStorage.removeItem('login_time')
+            localStorage.removeItem('google_connected')
+            nav('/login', { replace: true })
+          }}
           style={{
             display: 'flex', alignItems: 'center', gap: 20,
             padding: '10px 13px', borderRadius: 10,
@@ -439,6 +567,24 @@ function Navbar({ onMenuClick }: { onMenuClick: () => void }) {
 
       {/* Right */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+
+        {/* Plans & Users Quick Access */}
+        <button
+          onClick={() => { window.location.href = '/saas-admin' }}
+          style={{
+            display: 'flex', alignItems: 'center', gap: 6,
+            padding: '7px 11px',
+            background: 'rgba(234, 179, 8, 0.15)',
+            border: '1px solid rgba(234, 179, 8, 0.4)',
+            borderRadius: 10, color: '#facc15',
+            fontWeight: 600, fontSize: 12, cursor: 'pointer',
+            transition: 'all 0.15s',
+          }}
+          title="Manage Plans, Real-time Limits & Platform Users"
+        >
+          <Crown size={14} color="#facc15" />
+          <span className="cal-label">Plans & Users</span>
+        </button>
 
         {/* Google Calendar — mobile pe sirf icon show karo */}
         {!checking && (
@@ -659,6 +805,22 @@ export default function AppLayout() {
           .main-content {
             padding-bottom: max(16px, env(safe-area-inset-bottom));
           }
+        }
+
+        /* ── Sidebar Custom Scrollbar ── */
+        .sidebar-scroll::-webkit-scrollbar {
+          width: 5px;
+        }
+        .sidebar-scroll::-webkit-scrollbar-track {
+          background: rgba(0, 0, 0, 0.12);
+          border-radius: 8px;
+        }
+        .sidebar-scroll::-webkit-scrollbar-thumb {
+          background: rgba(255, 255, 255, 0.22);
+          border-radius: 8px;
+        }
+        .sidebar-scroll::-webkit-scrollbar-thumb:hover {
+          background: rgba(255, 255, 255, 0.4);
         }
       `}</style>
     </div>
